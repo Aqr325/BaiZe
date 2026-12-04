@@ -1447,8 +1447,8 @@ export const api = {
     if (!r.ok) throw new Error(`report: ${r.status}`);
     return r.text();
   },
-  // 专业渗透测试报告（执行摘要+等级分布+逐条修复建议），html/md 两种格式下载。
-  pentestReport: async (task: string, format: "html" | "md") => {
+  // 专业渗透测试报告（执行摘要+等级分布+逐条修复建议），html/md/butian 三种格式下载。
+  pentestReport: async (task: string, format: "html" | "md" | "butian") => {
     const token = getToken();
     const r = await apiFetch(`/api/pentest-report?task=${encodeURIComponent(task)}&format=${format}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -1456,7 +1456,10 @@ export const api = {
     if (!r.ok) throw new Error(`pentest-report: ${r.status}`);
     const blob = await r.blob();
     const disp = r.headers.get("Content-Disposition") ?? "";
-    const filename = downloadFilename(disp, `pentest-report.${format === "md" ? "md" : "html"}`);
+    const filename = downloadFilename(
+      disp,
+      `pentest-report.${format === "md" ? "md" : format === "butian" ? "butian.md" : "html"}`,
+    );
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

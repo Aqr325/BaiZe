@@ -3003,6 +3003,7 @@
   "screen.pentestReports.colActions": ["生成报告", "Report"],
   "screen.pentestReports.downloadHtml": ["HTML 报告", "HTML report"],
   "screen.pentestReports.downloadMd": ["Markdown 报告", "Markdown report"],
+  "screen.pentestReports.downloadButian": ["补天提交稿", "Butian submission draft"],
   "screen.pentestReports.empty": [
     "暂无任务。先在「任务」页创建一个渗透任务。",
     "No tasks yet. Create one on the Tasks page first."
