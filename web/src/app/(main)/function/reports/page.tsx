@@ -68,7 +68,7 @@ export default function PentestReportsPage() {
   }, [load]);
 
   const download = React.useCallback(
-    async (task: Task, format: "html" | "md") => {
+    async (task: Task, format: "html" | "md" | "butian") => {
       setBusyId(task.id + format);
       setError("");
       try {
@@ -164,6 +164,15 @@ export default function PentestReportsPage() {
                         >
                           {busyId === t.id + "md" ? <Loader2Icon className="h-3 w-3 animate-spin" /> : null}
                           {ui("screen.pentestReports.downloadMd")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyId !== ""}
+                          onClick={() => void download(t, "butian")}
+                        >
+                          {busyId === t.id + "butian" ? <Loader2Icon className="h-3 w-3 animate-spin" /> : null}
+                          {ui("screen.pentestReports.downloadButian")}
                         </Button>
                       </div>
                     </TableCell>
