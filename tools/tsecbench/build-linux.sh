@@ -42,6 +42,7 @@ fi
 # ---------------------------------------------------------------- 参数
 VERSION=""
 TAGS=""
+TAGS_SET=0
 DRY_RUN=0
 OUT_DIR="dist"
 TARGETS=("linux/amd64" "linux/arm64" "windows/amd64")
@@ -58,8 +59,8 @@ while [[ $# -gt 0 ]]; do
       TARGETS_SET=1
       while [[ $# -gt 0 && "$1" != --* ]]; do TARGETS+=("$1"); shift; done
       ;;
-    --no-webui)  TAGS=""; shift ;;
-    --embedui)   TAGS="embedui"; shift ;;
+    --no-webui)  TAGS=""; TAGS_SET=1; shift ;;
+    --embedui)   TAGS="embedui"; TAGS_SET=1; shift ;;
     --dry-run)   DRY_RUN=1; shift ;;
     -h|--help)   grep '^# ' "$SELF" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1（用 --help 查看用法）" >&2; exit 2 ;;
@@ -72,8 +73,14 @@ if [[ "$TARGETS_SET" -eq 1 && ${#TARGETS[@]} -eq 0 ]]; then
   exit 2
 fi
 
-# 默认内嵌前端（评测机一般不需要，但先按完整形态编）
-[[ -z "$TAGS" && "$DRY_RUN" -eq 0 ]] && TAGS="embedui"
+# 前端内嵌策略：未显式指定时，若前端产物存在则按完整形态编译，否则降级为无前端并提示。
+if [[ "$TAGS_SET" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
+  if [[ -d "$REPO_ROOT/server/webui/dist" && -n "$(ls -A "$REPO_ROOT/server/webui/dist" 2>/dev/null)" ]]; then
+    TAGS="embedui"
+  else
+    echo "提示：server/webui/dist 无前端产物，按无前端编译（如需 UI：cd web && npm run build:static && cp -r web/out server/webui/dist）"
+  fi
+fi
 
 # ---------------------------------------------------------------- 版本串
 if [[ -z "$VERSION" ]]; then
