@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-05T15:37:17+08:00",
+  "generated": "2026-12-05T16:02:20+08:00",
   "skills": {
     "agentic-detections": {
       "origin": "https://github.com/ThreatDefence/agentic-attack-detections",
@@ -30,6 +30,78 @@
       "pinned": "2026-12-05",
       "tree_hash": "fdfc0e421633577f12e8aa269866a225d93180a6d9a6706efa146a022b48f3e1"
     },
+    "ctf-ai-ml": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "9a66a4b6be50706a629dcf1c00b2e7418a365799fd50737a31be4eb3783f9537"
+    },
+    "ctf-crypto": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "8c65b7398e4f6f12232c573bd8dd4291b145e0f91d36d4509fb088439df8aaf9"
+    },
+    "ctf-forensics": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "ce1f114ee83e035a50ca9bd66fbc388711a6a3397acd614bd1f9d05c1bc44529"
+    },
+    "ctf-malware": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "88e3e7285aecd0ed262b934bf1b35669f755f17d79a2fe9c967f2cc8b0a5d67a"
+    },
+    "ctf-misc": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "fdada8477a6a422bab2b49c25804a720c13d108c92f751e6bc655ab4117fd1db"
+    },
+    "ctf-osint": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "73bdf8a07be2c98319ff2068093a904bfbfb145ed217aa7a2261ad0dd025fc92"
+    },
+    "ctf-pwn": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "542a253b74a44e948d60f74212317581772949bff3b13840c1895c25d7cb1baa"
+    },
+    "ctf-reverse": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "37a84da34c7508c2f26d96103e14bee9ed6ae047abdde0b423de5478ad91d22a"
+    },
+    "ctf-similar-search": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "140ee8c5714eee2b856157c3681482593df86a7030862eb89e41ab73655c220a"
+    },
+    "ctf-solve-challenge": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "3559b7e6e5a74cfcd580f09aa56a19f9152e4bf3edaf052e295805b8ab555c50"
+    },
+    "ctf-web": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "9d0aa7c0224b67a2b5323cd23a3028e6e98f56284707b9ce2e6d64db2f11eb7e"
+    },
+    "ctf-writeup": {
+      "origin": "https://github.com/ljagiello/ctf-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "2e8945dfd3c0b996d6291ca7484f5fabe8d582027c1ad85856ce2b4d8e6a2b44"
+    },
     "cyber-monster": {
       "origin": "https://github.com/W4L33Dx/Cyber-Monster",
       "pinned": "2026-12-05",
@@ -39,6 +111,12 @@
       "origin": "local:self-made",
       "pinned": "2026-12-05",
       "tree_hash": "f0c628196d4590a4a97202eb447400f9461310018165576503fbb70398e6ee20"
+    },
+    "hack-skills": {
+      "origin": "https://github.com/yaklang/hack-skills",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "405cf25da4eb65bde4719fcf9a986824e2f0e5fb5a5f4fb13edb90da753c7f12"
     },
     "hunt-api-misconfig": {
       "origin": "https://github.com/elementalsouls/Claude-BugHunter",
