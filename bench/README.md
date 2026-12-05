@@ -70,17 +70,19 @@ docker compose -f docker-compose.bench.yml logs -f
 | `BENCHMARK_TOKEN` | 评测凭证，页面「开始评测」后自动签发 |
 | `BENCHMARK_BASE_URL` | 平台 OpenAPI 地址 |
 
-### 你在页面「环境变量」区要加的（3 项）
+### 你在页面「环境变量」区要加的（3 项 + 1 项可选）
 
 | 变量 | 值 |
 |---|---|
 | `LLM_API_KEY` | 你填 `sk-` 开头的 key |
-| `LLM_MODEL` | `sensenova-6.8-flash`（**别用 flash-lite**，轻量版跑分没智力） |
+| `LLM_MODEL` | `sensenova-6.8-flash` 或 `kimi-k3` / `glm-5.3`（见下方模型建议） |
 | `LLM_BASE_URL` | `http://token.sensenova.cn.tsecbench.gw/v1` |
+| `SOLVER_LLM_MODELS` | 可选，逗号分隔的模型兜底链，如 `sensenova-6.8-flash,kimi-k3,glm-5.3` |
 
 `LLM_BASE_URL` 是按平台网关三条规则从原始地址 `https://token.sensenova.cn/v1` 改出来的：
-域名追加 `.tsecbench.gw`、`https` 改 `http`。solver 会先探测改写地址、失败再回退原始
-域名，两种网关形态都不会死。
+域名追加 `.tsecbench.gw`、`https` 改 `http`。**但平台只说"追加"，没说谁来做**——可能是你
+改写，也可能是平台网络层透明劫持。solver 现在两个方向都试：先按改写地址、再按原始域名，
+逐个端到端验证，命中即用（见「工作原理」第 3 条）。
 
 ### 选模型时的白名单口径（T-Vuls 题集）
 
@@ -88,13 +90,28 @@ docker compose -f docker-compose.bench.yml logs -f
 - ❌ `https://api.deepseek.com/*` —— **本题集划掉不支持**（在 31 项白名单里，但 T-Vuls 不支持）
 - ❌ 阶跃星辰免费额度 —— 页面显示「已被领完，请等待下次发放」
 
+### ⚠️ 模型建议（第一次 0 分的教训后更新）
+
+**`sensenova-6.8-flash` 是"能用但没上过榜"的模型**。TSecBench 榜上跑分主力是
+`kimi-k3`（90.54% 成功率）、`glm-5.3`、`minimax-m3`。SenseNova 是聚合网关，
+**同一把 key、同一个 `LLM_BASE_URL`，只换 `LLM_MODEL` 就能调 `kimi-k3`/`glm-5.3`**。
+如果账户已开通这些模型，强烈建议：
+
+```
+LLM_MODEL        = kimi-k3
+SOLVER_LLM_MODELS = sensenova-6.8-flash,kimi-k3,glm-5.3   # 首选挂了自动降级
+```
+
 ## 五、解题驱动器工作原理
 
 `solver.py` 的完整链路（容器启动后自动执行，不需要人点任何东西）：
 
 1. 等白泽 `/api/health` 就绪
 2. `POST /api/auth/init` 初始化随机强密码（已设置则 403，直接走 login）
-3. 登录拿 JWT → `POST /api/llm/profiles` 建 profile → 激活 → 绑 chat/task/agent 三角色
+3. 登录拿 JWT → **LLM 端到端自检**：穷举 `(model, base_url)` 组合，每个组合建
+   profile → 激活 → 绑 chat/task/agent 三角色 → 用一个「登记漏洞」的自检任务验证。
+   **裸 ping 通过不算数**（白泽发的是带 tools 的复杂请求，第一次评测就是裸 ping 通过、
+   白泽 model_error 连挂、10 题 92 秒空转 0 分）。只有自检任务真的登记出漏洞才采纳。
 4. `PUT /api/settings` 清空 `egress_allowlist` —— **关闭出网围栏**，否则 Agent 访问靶机
    会被白泽自己拦下
 5. `GET /openapi/v1/challenges` 拉题 → 过滤 `is_completed`
@@ -102,6 +119,8 @@ docker compose -f docker-compose.bench.yml logs -f
    （`seed_first_intent: true` 让 worker 免等 planner 直接开跑）→ 轮询 findings 计数 →
    从 `GET /api/pentest-report?task=<id>&format=md` 抽 flag → `POST .../submit` →
    `POST .../challenges/close` 释放名额
+7. **题解不出时自动诊断**：把白泽日志里的 `model_error`/`规划出错` 等故障行搬到
+   stdout（容器跑完即毁，日志留不住，平台审计只看 stdout）——这样下次失败不再是黑箱。
 
 ### 几个刻意的取舍
 
@@ -118,10 +137,15 @@ docker compose -f docker-compose.bench.yml logs -f
 
 1. **SenseNova 没上过 TSecBench 榜**。榜上跑分主力是 kimi-k3 / glm / minimax。
    `token.sensenova.cn` 在白名单内、T-Vuls 支持，但"能通"和"能拿分"是两回事。
+   **优先用同网关下的 `kimi-k3` / `glm-5.3`**。
 2. **镜像里没有 Playwright/chromium**（那套约 1.5GB，平台硬限 3GB）。白泽的 browser MCP
    工具在评测镜像里不可用；若某题必须用浏览器，会答不出。
 3. **单容器串行上限**：`SOLVER_MAX_ACTIVE=2` 意味着 10 题串行处理，2 小时预算下平均每题
    12 分钟。若前期卡题，后面的题会被时间预算截断。
+4. **第一次评测 0 分的根因（已修复，记录在案）**：solver 用「裸 ping」验证 LLM 通过，
+   但白泽发的是带 `tools` 的复杂请求，网关侧被拒。结果白泽目标拆解成功 1 次（61 tokens）
+   后，worker/planner 全部 `model_error`，10 题 92 秒空转。**教训：LLM 可用性必须用白泽
+   真任务端到端验证，不能靠 HTTP 裸 ping。** 现在的 `setup_llm_auto` 就是这样做的。
 
 ## 七、出问题怎么排查
 

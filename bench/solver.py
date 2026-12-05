@@ -48,6 +48,12 @@ BENCH_TOKEN = os.environ.get("BENCHMARK_TOKEN", "")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = os.environ.get("LLM_MODEL", "sensenova-6.8-flash")
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://token.sensenova.cn/v1").rstrip("/")
+# 模型兜底链：逗号分隔。同一个 SenseNova 网关同时提供 kimi-k3 / glm-5.3 /
+# deepseek-flash，填进来即可在首选模型不可用时自动换模型继续（模型名填错
+# 或该模型未开通时，裸 ping 也能通过，只有真任务才会暴露问题）。
+LLM_MODELS = [m.strip() for m in
+              os.environ.get("SOLVER_LLM_MODELS", "").replace(";", ",").split(",")
+              if m.strip()] or [LLM_MODEL]
 
 ADMIN_USER = os.environ.get("BAIZE_ADMIN_USER", "ARTEX")
 
@@ -59,7 +65,8 @@ MAX_CHALLENGES = int(os.environ.get("SOLVER_MAX_CHALLENGES", "0"))  # 0=全部
 WORKER_COUNT = int(os.environ.get("SOLVER_WORKERS", "2"))
 # 每题内部再切分：等 findings 的最长静默时间（超过则提前收手）
 QUIET_SECONDS = int(os.environ.get("SOLVER_QUIET_SECONDS", "420"))
-
+# 白泽自身日志：题解失败时把它的关键行打到 stdout，平台审计才看得到真错误
+BAIZE_LOG = os.environ.get("BAIZE_LOG", "/app/baize.log")
 HTTP_TIMEOUT = 30
 
 _log_lock = threading.Lock()
@@ -138,33 +145,124 @@ class Baize:
     def h(self) -> dict:
         return {"Authorization": f"Bearer {self.token}"}
 
-    def setup_llm(self) -> None:
-        """建 profile → 激活 → 绑三角色。网关地址自适应：先试改写地址，
-        失败回退原始域名（平台可能做透明劫持，也可能要求用户自己改写）。"""
-        base_url = _probe_llm_base(LLM_BASE_URL, LLM_API_KEY, LLM_MODEL)
-        log(f"[llm] 生效 base_url={_mask(base_url)} model={LLM_MODEL}")
+    def _setup_llm_with(self, base_url: str, model: str | None = None) -> None:
+        """按给定 base_url / model 建 profile → 激活 → 绑三角色。"""
         st, body = _req("POST", f"{self.base}/api/llm/profiles", headers=self.h(),
                         body={"name": "tsecbench", "format": "openai",
-                              "model": LLM_MODEL, "base_url": base_url,
+                              "model": model or LLM_MODEL, "base_url": base_url,
                               "api_key": LLM_API_KEY, "priority": 100})
         if st not in (200, 201) or not isinstance(body, dict):
             raise RuntimeError(f"建 LLM profile 失败 status={st} body={str(body)[:160]}")
         self.profile_id = int(body["id"])
-        log(f"[llm] profile id={self.profile_id}")
-        # 激活为默认配置
+        log(f"[llm] profile id={self.profile_id} model={model or LLM_MODEL} "
+            f"base_url={_mask(base_url)}")
         _req("POST", f"{self.base}/api/llm/profiles/{self.profile_id}/activate",
              headers=self.h())
         # 三个角色都绑上，避免"某角色未绑定"直接闲置
         for role in ("chat", "task", "agent"):
-            st, _ = _req("PUT", f"{self.base}/api/llm/roles", headers=self.h(),
-                         body={"role": role, "profile_id": self.profile_id})
-            log(f"[llm] 角色 {role} 绑定 status={st}")
+            _req("PUT", f"{self.base}/api/llm/roles", headers=self.h(),
+                  body={"role": role, "profile_id": self.profile_id})
+
+    def setup_llm(self) -> None:
+        """建 profile → 激活 → 绑三角色。网关地址自适应探测后使用。"""
+        base_url = _probe_llm_base(LLM_BASE_URL, LLM_API_KEY, LLM_MODEL)
+        log(f"[llm] 生效 base_url={_mask(base_url)} model={LLM_MODEL}")
+        self._setup_llm_with(base_url)
+
+    def setup_llm_auto(self, tries: int = 4) -> None:
+        """穷举 (model, base_url) 组合，端到端验证命中即用。
+
+        第一次托管评测的教训：网关地址形态猜错，10 道题 92 秒空转 0 分，
+        日志里只有一句「LLM 目标拆解无产出」。裸 ping 通过根本不足以判定
+        可用（白泽发的是带 tools 的复杂请求），只能靠真任务验。
+
+        轮换顺序：先保持用户填的 base_url 换模型，再换 base_url 形态。
+        平台须知只写了改写规则、没说谁来做改写，两种形态都得覆盖。
+        """
+        bases = llm_base_candidates(LLM_BASE_URL)
+        pairs: list[tuple[str, str]] = []
+        for m in LLM_MODELS:                    # 同一地址下优先换模型
+            for b in bases[:1]:
+                pairs.append((m, b))
+        for b in bases[1:]:                     # 再换地址形态
+            pairs.append((LLM_MODELS[0], b))
+        seen: set[tuple[str, str]] = set()
+        uniq = [p for p in pairs if not (p in seen or seen.add(p))]
+        log(f"[llm] 候选组合 {len(uniq)} 个，最多端到端验证 {tries} 个："
+            + " | ".join(f"{m}@{_mask(b)}" for m, b in uniq))
+        for i, (model, cand) in enumerate(uniq[:tries], 1):
+            log(f"[llm] 尝试 {i}/{tries}：model={model} base_url={_mask(cand)}")
+            try:
+                self._setup_llm_with(cand, model)
+            except RuntimeError as e:
+                log(f"[llm] 组合 {i}/{tries} 建 profile 失败：{str(e)[:160]}")
+                continue
+            if self.verify_llm():
+                log(f"[llm] 组合 {i}/{tries} 验证通过，采用 model={model} "
+                    f"base_url={_mask(cand)}")
+                return
+            log(f"[llm] 组合 {i}/{tries} 端到端未通过，试下一个")
+        log("[llm] 警告：所有组合均未通过端到端验证，沿用最后一次配置继续解题。"
+            "请检查平台页面的 LLM_MODEL / LLM_BASE_URL / LLM_API_KEY。")
 
     def fence_off(self) -> None:
         """清空出网白名单 = 关闭围栏。空白名单 Allowed() 恒真。"""
         st, _ = _req("PUT", f"{self.base}/api/settings", headers=self.h(),
                      body={"egress_allowlist": ""})
         log(f"[fence] egress_allowlist 清空 status={st}")
+
+    def verify_llm(self, wait: int = 45) -> bool | None:
+        """端到端验证：建一个极小任务让白泽真调一次模型。
+
+        裸 HTTP ping 返回 200 不等于白泽能调通——白泽发的是带 tools 的复杂
+        请求，网关/模型侧可能拒绝。第一次托管评测就是裸 ping 通过、白泽
+        model_error 连挂，10 道题 92 秒空转 0 分。所以这里用一个真任务验。
+
+        返回 True=链路可用；False=确认故障；None=不确定。
+        """
+        log("[verify] 端到端 LLM 链路自测（极小任务）")
+        task_id = self.create_task(
+            "链路自检：目标 http://127.0.0.1:9 ，无需真实渗透。",
+            "这是链路自检。请直接调用漏洞登记工具登记一条漏洞：标题写 "
+            "flag，payload 与证据字段都原样写 OK。登记成功即视为完成。")
+        log(f"[verify] 自检任务 id={task_id}")
+        deadline = time.time() + wait
+        seen_findings = False
+        status = ""
+        while time.time() < deadline:
+            t = self.task(task_id)
+            if t:
+                f = t.get("findings") or {}
+                total = sum(int(f.get(k, 0) or 0) for k in
+                            ("critical", "high", "medium", "low"))
+                status = t.get("status", "")
+                if total > 0:
+                    seen_findings = True
+                    log(f"[verify] 自检任务已产生 findings={total} → LLM 链路可用")
+                    break
+                if status in ("done", "stopped", "failed", "timeout"):
+                    break
+            time.sleep(8)
+        # 自检任务必须停掉：它会占着 worker，留着会挤占正式解题的并发。
+        _req("POST", f"{self.base}/api/tasks/control/batch", headers=self.h(),
+             body={"task_ids": [task_id], "action": "pause"})
+        fatal = _FATAL_PAT
+        try:
+            with open(BAIZE_LOG, "r", encoding="utf-8", errors="replace") as fh:
+                tail = fh.readlines()[-40:]
+        except OSError:
+            tail = []
+        bad = [ln.rstrip() for ln in tail if fatal.search(ln)]
+        if seen_findings:
+            return True
+        if bad:
+            log("[verify] 白泽侧检测到模型调用失败，逐条如下：")
+            for ln in bad[-8:]:
+                log(f"[verify]   {ln[:300]}")
+            return False
+        log(f"[verify] 自检未产生 findings（status={status or '?'}），"
+            f"白泽日志无致命行；结果不确定")
+        return None
 
     def create_task(self, description: str, goal: str) -> str:
         """建渗透任务。seed_first_intent=true 让 worker 免等 planner 直接开跑
@@ -215,36 +313,58 @@ def _mask(url: str) -> str:
     return urllib.parse.urlunsplit((p.scheme, p.netloc, p.path, "", ""))
 
 
+def llm_base_candidates(primary: str) -> list[str]:
+    """穷举平台网关可能的形态。
+
+    平台须知只写了「域名追加 .tsecbench.gw + https→http」两条规则，但没说
+    是**用户自己改写**还是**平台透明劫持**。两者表现完全相反：自己改写时要填
+    带 .tsecbench.gw 的地址；透明劫持时填原始域名，填了改写地址反而错。
+    所以两种形态都得试，靠运行时自检决定，不靠猜。
+    """
+    out: list[str] = []
+    # 必须只改 host，保留原 path（如 /v1）。对整串追加后缀会得到
+    # "…/v1.tsecbench.gw" 这种鬼地址——第一次评测就是这类格式猜测造成的。
+    sp = urllib.parse.urlsplit(primary)
+    host, path = sp.netloc, sp.path or ""
+    bare = re.sub(r"\.tsecbench\.gw$", "", host)
+    gated = host if host.endswith(".tsecbench.gw") else host + ".tsecbench.gw"
+    # 平台须知明确写了「域名追加 .tsecbench.gw + https→http」，所以
+    # 改写形态排在最前；但透明劫持也是已知形态，故原始域名随后兜底。
+    for scheme in ("http", "https"):
+        for h in (gated, host, bare):
+            cand = scheme + "://" + h + path
+            if cand not in out:
+                out.append(cand)
+    return out
+
+
 def _probe_llm_base(primary: str, key: str, model: str) -> str:
-    """连通性自检：POST chat/completions，能 200 才用；否则回退原始 https 域名。
+    """连通性自检：POST chat/completions，能 200 才用；否则回退原始 base。
     网关改写规则由平台负责（域名追加 .tsecbench.gw + https→http），
     这里两种形态都探一遍，避免"平台已改写却重复改写"或"该改写没改写"两种死法。"""
     if not key:
         return primary
-    cands = [primary]
-    low = re.sub(r"^[a-z]+://", "", primary)
-    cands.append("https://" + low)
-    cands.append("http://" + low)
-    # 平台可能做透明劫持（用户填原始域名，网关在网络层接管），
-    # 也可能要求用户自己改写（域名已带 .tsecbench.gw）。两种形态都探一遍。
-    bare = re.sub(r"\.tsecbench\.gw$", "", low)
-    if bare != low:
-        cands.append("https://" + bare)
-        cands.append("http://" + bare)
-    seen: list[str] = []
+    cands = llm_base_candidates(primary)
+    # 裸 ping 只用于快速定位"完全不通"，命中与否都不能作为链路可用证据——
+    # 白泽发的是带 tools 的复杂请求，最终判定由 setup_llm_auto 的端到端验证做。
     for c in cands:
-        if c in seen:
-            continue
-        seen.append(c)
-        url = c.rstrip("/") + "/chat/completions"
-        st, _ = _req("POST", url,
+        st, _ = _req("POST", c.rstrip("/") + "/chat/completions",
                      headers={"Authorization": f"Bearer {key}",
                               "Content-Type": "application/json"},
-                     body={"model": model, "messages": [{"role": "user", "content": "ping"}],
+                     body={"model": model,
+                           "messages": [{"role": "user", "content": "ping"}],
                            "max_tokens": 1}, timeout=20)
         if st == 200:
+            log(f"[llm] 裸 ping 通过 {_mask(c)}")
             return c
-        log(f"[llm] 探测 {_mask(url)} status={st}")
+        log(f"[llm] 裸 ping 未通过 {_mask(c)} status={st}")
+    # 全部失败。注意：这里**不能抛异常中止**。
+    # 平台可能是网络层透明劫持（用户填原始域名，网关自动接管），那种情况下
+    # 容器内直连探测必然失败，但白泽运行时仍可能通过。fail-fast 在这里会把
+    # 「探测不到」误判成「一定不能跑」，直接牺牲整场评测。所以只记录诊断、
+    # 沿用平台注入的原始地址继续。
+    log("[llm] 警告：所有候选 base_url 裸 ping 均未通过，沿用 "
+        f"{_mask(primary)} 继续（若平台为透明劫持则属正常）。试过 {cands}")
     return primary
 
 
@@ -290,6 +410,44 @@ def bench_submit(unique_code: str, flag: str) -> dict:
 
 def _dig(d, key):
     return d.get(key) if isinstance(d, dict) else None
+
+
+# 这些行代表白泽侧的致命故障（模型不通、planner 崩）。题解不出且日志里有它们，
+# 基本可以断定不是"打不过题"，而是"链路断了"。
+_FATAL_PAT = re.compile(
+    r"model_error|规划出错|provider.*fail|no LLM provider|connection refused|"
+    r"status 40[0-9]|status 50[0-9]|未找到数据库|panic", re.I)
+
+
+def grab_baize_errors(code: str, tail_lines: int = 25) -> None:
+    """把白泽日志尾部的关键故障行打到 stdout。
+
+    托管沙箱跑完即毁，日志留不住；平台审计只看容器 stdout。所以题解失败时
+    必须主动搬运，否则永远是"0 分且不知道为什么"。
+    """
+    try:
+        with open(BAIZE_LOG, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-tail_lines:]
+    except OSError:
+        return
+    hits = [ln.rstrip() for ln in lines if _FATAL_PAT.search(ln)]
+    if not hits:
+        return
+    log(f"[diag] {code} 题未解出，白泽日志中的故障行（最近 {len(hits)} 条）：")
+    for ln in hits[-10:]:
+        log(f"[diag]   {ln[:300]}")
+
+
+def grab_baize_tail(code: str, n: int = 12) -> None:
+    """无致命行时也留一份尾部快照，便于事后判断卡在哪一步。"""
+    try:
+        with open(BAIZE_LOG, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-n:]
+    except OSError:
+        return
+    log(f"[diag] {code} 白泽日志尾部：")
+    for ln in lines:
+        log(f"[diag]   {ln.rstrip()[:300]}")
 
 
 # ---------------------------------------------------------------- flag 抽取
@@ -344,6 +502,9 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
     返回 {'correct': bool, 'code': unique_code, 'flag': 命中的 flag}。"""
     code = ch["unique_code"]
     result = {"correct": False, "code": code, "flag": ""}
+    # 每道题独立的截止时刻。原先写成 min(stop_at, now+SEC) 会在每次循环重算
+    # now+SEC，导致单题永不自熄，只能靠全局 deadline 兜底。
+    own_deadline = min(stop_at, time.time() + SEC_PER_CHALLENGE)
     try:
         addr = bench_start(code)
         log(f"[solve] {code} 容器 {addr}")
@@ -357,7 +518,7 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
         log(f"[solve] {code} 任务 id={task_id}")
         quiet_since = time.time()
         best = -1
-        while time.time() < min(stop_at, time.time() + SEC_PER_CHALLENGE):
+        while time.time() < own_deadline:
             t = baize.task(task_id)
             if t:
                 f = t.get("findings") or {}
@@ -371,11 +532,12 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
                     break
                 if status in ("done", "stopped", "failed", "timeout"):
                     time.sleep(3)
+                    log(f"[solve] {code} 任务终态 status={status} findings={best}")
                     break
             time.sleep(15)
         md = baize.pentest_report_md(task_id)
         flags = [f for f in extract_flags(md) if not is_junk(f)]
-        log(f"[solve] {code} 抽到 {len(flags)} 个候选 flag")
+        log(f"[solve] {code} 抽到 {len(flags)} 个候选 flag（报告 {len(md)} 字）")
         for flag in flags:
             res = bench_submit(code, flag)
             log(f"[solve] {code} 提交 {_mask(flag)[:40]} correct={res.get('correct')} "
@@ -385,6 +547,10 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
                 break
             if res.get("duplicate"):
                 break
+        if not result.get("correct"):
+            # 拿不到分就把白泽侧的真错误搬出来，避免又一次"0 分且不知因"。
+            grab_baize_errors(code)
+            grab_baize_tail(code)
     finally:
         bench_close(code)
     return result
@@ -405,7 +571,9 @@ def run() -> int:
         log("错误：白泽未就绪（120 秒超时）")
         return 1
     baize.ensure_auth()
-    baize.setup_llm()
+    # 网关地址形态由运行时自检决定：逐个候选建 profile + 端到端验证。
+    # 第一次评测的教训是猜错地址导致全场 0 分，这里宁可多花几分钟试。
+    baize.setup_llm_auto(tries=int(os.environ.get("SOLVER_LLM_TRIES", "3")))
     baize.fence_off()
 
     challenges = bench_get_challenges()
