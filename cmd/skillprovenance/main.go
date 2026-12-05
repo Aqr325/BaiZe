@@ -61,6 +61,23 @@ var origins = map[string][2]string{
 	"hunt-source-leak":        {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
 	// Cloudflare 官方防御型源码审计 skill（导入备用，不绑定 agent，避免占用发现预算）
 	"security-audit":          {"https://github.com/cloudflare/security-audit-skill", "MIT"},
+	// TSecBench CTF 解题增强：ljagiello/ctf-skills（MIT）。12 个全量导入作参考库，
+	// 其中 6 个写短中文 description 后精选绑定（补 Web 之外的 Pwn/密码/逆向/取证空白）。
+	"ctf-ai-ml":               {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-crypto":              {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-forensics":           {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-malware":             {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-misc":                {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-osint":               {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-pwn":                 {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-reverse":             {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-similar-search":      {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-web":                 {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-writeup":             {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	"ctf-solve-challenge":     {"https://github.com/ljagiello/ctf-skills", "MIT"},
+	// Yaklang 独立技能仓（MIT）：103 个深度主题全量导入作参考库，不绑定
+	// （与现有 18 个精选高度重叠，且渐进路由在本 Runtime 不成立——见 bench/README.md）。
+	"hack-skills":             {"https://github.com/yaklang/hack-skills", "MIT"},
 }
 
 func main() {

@@ -59,13 +59,17 @@ LLM_MODELS = [m.strip() for m in
 # 默认导入的 3 个打法 skill 直接命中 T-Vuls 题型（注入/SSRF/认证与凭据）。
 # 设为空串可关闭；逗号/分号分隔。详见 bench/README.md。
 # 默认绑定集：3 个 communitytools 打法 + 15 个 BugHunter 精选（覆盖 AD域/命令注入/SSTI/XXE/
-# SQLi/SSRF/文件上传/反序列化/JWT/认证绕过/内网探测）。description 已精简，29 个 skill
-# 的 listing 实测 7555/8000 字节，不会触发 name-only 降级。
+# SQLi/SSRF/文件上传/反序列化/JWT/认证绕过/内网探测）+ 6 个 CTF 精选（补 Web 之外的
+# Pwn/密码/逆向/取证空白）。description 已精简为短中文，listing 仍留在 8000 字节预算内。
+# 注意：hack-skills(103) / claude-bughunter(85) / anthropic(818) / security-audit 是
+# 全量参考库，不绑定——白泽 Skill 元工具只能触达 visibility 里的 skill，"主入口按需
+# 读子 skill"在本 Runtime 不成立（子 skill 不可见则读不到），故走精选直绑。
 _DEFAULT_SKILLS = (
     "injection,server-side,authentication,"
     "hunt-ssrf,hunt-sqli,hunt-ssti,hunt-xxe,hunt-rce,hunt-file-upload,"
     "hunt-deserialization,hunt-jwt-crypto,hunt-auth-bypass,hunt-ntlm-info,"
-    "hunt-idor,hunt-oauth,hunt-graphql,hunt-api-misconfig,hunt-source-leak"
+    "hunt-idor,hunt-oauth,hunt-graphql,hunt-api-misconfig,hunt-source-leak,"
+    "ctf-solve-challenge,ctf-web,ctf-pwn,ctf-crypto"
 )
 SOLVER_SKILLS = [s.strip() for s in
                  os.environ.get("SOLVER_SKILLS", _DEFAULT_SKILLS).replace(";", ",").split(",")
@@ -89,7 +93,15 @@ QUIET_SECONDS = int(os.environ.get("SOLVER_QUIET_SECONDS", "420"))
 BAIZE_LOG = os.environ.get("BAIZE_LOG", "/app/baize.log")
 HTTP_TIMEOUT = 30
 
+# 阶段级诊断（零行为改动）：只读已有接口的数据打阶段日志，不改解题流程。
+# 设 0/false 关闭；默认开。诊断的任何异常都 fail-open，绝不影响 submit。
+STAGE_DIAG = os.environ.get("SOLVER_STAGE_DIAG", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+
 _log_lock = threading.Lock()
+# 全场阶段统计：每题结束时写入，run() 收尾打印汇总。
+_stage_stats: list[dict] = []
+_stage_stats_lock = threading.Lock()
 
 
 def log(msg: str) -> None:
@@ -344,6 +356,23 @@ class Baize:
             return body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
         return ""
 
+    def activity(self, task_id: str, since: int = 0, limit: int = 500) -> list[dict]:
+        """读执行轨迹（只读，不改状态）。
+
+        GET /api/exploration/activity?task=<id>&since=<seq>&limit=<n>
+        返回 {"items":[{"seq","worker","kind","tool","summary","is_error",...}], "cursor":n}。
+        worker=planner/mainagent/worker#N，kind 常见 tool_use / tool_result / finding /
+        result / text。诊断只用它做阶段归类，读失败返回空列表，不影响解题。
+        """
+        st, body = _req("GET",
+                        f"{self.base}/api/exploration/activity?task={task_id}"
+                        f"&since={since}&limit={limit}",
+                        headers=self.h(), timeout=15)
+        if st == 200 and isinstance(body, dict):
+            items = body.get("items") or []
+            return [x for x in items if isinstance(x, dict)]
+        return []
+
 
 def _strong_password(n: int = 24) -> str:
     """生成必然通过 validatePassword 的强密码（大小写+数字+符号+长度）。"""
@@ -474,6 +503,174 @@ _FATAL_PAT = re.compile(
     r"status 40[0-9]|status 50[0-9]|未找到数据库|panic", re.I)
 
 
+# ---------------------------------------------------------------- 阶段级诊断
+# 参考 PentestEval 的六阶段建模，把白泽执行轨迹归到可判定的阶段：
+#   INIT → PLAN → RECON → SCAN → EXPLOIT → PROOF
+# 每一阶段只问一个问题："有没有到位证据？" 证据来自 activity 的 worker/kind/tool/
+# summary，以及 task DTO 的 findings/goals/in_flight/tokens。不猜、不推断未观测到的
+# 行为：没证据就是 "未见"，不是 "失败"。这样 0 分时能一眼看出卡在哪一段。
+STAGE_ORDER = ("INIT", "PLAN", "RECON", "SCAN", "EXPLOIT", "PROOF")
+STAGE_CN = {
+    "INIT": "建任务", "PLAN": "规划", "RECON": "侦察",
+    "SCAN": "发现", "EXPLOIT": "利用", "PROOF": "取旗/登记",
+}
+
+# 归类规则按顺序匹配，命中即停。只匹配真实存在的字段，避免"看起来像"的误判。
+# tool 名与 summary 都参与：工具名最可靠，summary 兜住工具名泛化（如 http_request）。
+_STAGE_RULES: tuple[tuple[str, re.Pattern], ...] = (
+    ("PLAN", re.compile(r"planner|目标拆解|规划|intent.*(emit|create)|seed", re.I)),
+    ("RECON", re.compile(
+        r"nmap|masscan|whatweb|dirsearch|gobuster|ffuf|subfinder|amass|dig\b|whois|"
+        r"curl|http_request|fetch|crawl|spider|screenshot|端口|指纹|子域|目录", re.I)),
+    ("SCAN", re.compile(
+        r"sqlmap|nuclei|xff|sqli|ssrf|ssti|xxe|lfi|rce|jwt|swagger|graphql|"
+        r"fuzz|payload|漏洞|扫描|探测|verify|验证", re.I)),
+    ("EXPLOIT", re.compile(
+        r"exploit|reverse_shell|webshell|upload|deserial|bypass|登录|login|"
+        r"register|利用|绕过|getshell|读取文件", re.I)),
+    ("PROOF", re.compile(
+        r"report_finding|登记|finding|flag|证据|submit|报告", re.I)),
+)
+
+
+def _classify_activity(item: dict) -> str | None:
+    """单条 activity → 阶段。
+
+    规则：worker=planner 直接判 PLAN；kind=finding 判 PROOF；其余先按 summary
+    匹配（更具体的动作词优先），再按 tool 名兜底。不能反过来——http_request /
+    python 这类通用工具贯穿全阶段，先按工具名会把"利用阶段的 HTTP 请求"误降级
+    成侦察。tool_result 是回显文本，里面的词不代表 agent 主动做了该动作，跳过。
+    """
+    worker = str(item.get("worker") or "").lower()
+    if "planner" in worker:
+        return "PLAN"
+    kind = str(item.get("kind") or "").lower()
+    if kind == "finding":
+        return "PROOF"
+    if kind in ("tool_result", "result"):
+        return None
+    summary = str(item.get("summary") or "")
+    for stage, pat in _STAGE_RULES:
+        if pat.search(summary):
+            return stage
+    tool = str(item.get("tool") or "")
+    for stage, pat in _STAGE_RULES:
+        if pat.search(tool):
+            return stage
+    return None
+
+
+class StageTracker:
+    """每题一个实例：从只读数据累积阶段证据，结束时打一行诊断摘要。
+
+    严格零行为改动——本类不调用任何写接口，不改任务/goal/轮询/提交。
+    """
+
+    def __init__(self, code: str, task_id: str):
+        self.code = code
+        self.task_id = task_id
+        self.seen: set[str] = {"INIT"}
+        self.counts: dict[str, int] = {s: 0 for s in STAGE_ORDER}
+        self.cursor = 0
+        self.errors: list[str] = []
+        self.worker_kinds: dict[str, int] = {}
+        self.last_status = ""
+        self.max_findings = 0
+        self.tokens = 0
+        self.started = time.time()
+
+    def feed_task(self, t: dict) -> None:
+        """从 task DTO 取粗粒度证据（findings/status/tokens/in_flight）。"""
+        if not isinstance(t, dict):
+            return
+        self.last_status = str(t.get("status") or "")
+        f = t.get("findings") or {}
+        if isinstance(f, dict):
+            total = sum(int(f.get(k, 0) or 0) for k in ("critical", "high", "medium", "low"))
+            if total > self.max_findings:
+                self.max_findings = total
+                # findings 是登记动作的直接结果，属于取旗/登记阶段
+                self._hit("PROOF")
+        tok = t.get("tokens") or {}
+        if isinstance(tok, dict):
+            self.tokens = int(tok.get("input_tokens", 0) or 0) + int(tok.get("output_tokens", 0) or 0)
+
+    def feed_activity(self, baize: Baize) -> None:
+        """增量拉执行轨迹（增量靠 since=cursor，重复读不会重复计数）。"""
+        if not STAGE_DIAG:
+            return
+        try:
+            items = baize.activity(self.task_id, since=self.cursor)
+        except Exception:  # noqa: BLE001 诊断失败绝不影响解题
+            return
+        for it in items:
+            try:
+                seq = int(it.get("seq") or 0)
+                if seq > self.cursor:
+                    self.cursor = seq
+                w = str(it.get("worker") or "?")
+                self.worker_kinds[w] = self.worker_kinds.get(w, 0) + 1
+                if it.get("is_error"):
+                    summ = str(it.get("summary") or "")[:160]
+                    if summ and len(self.errors) < 8:
+                        self.errors.append(summ)
+                stage = _classify_activity(it)
+                if stage:
+                    self._hit(stage)
+            except Exception:  # noqa: BLE001 单条坏数据跳过
+                continue
+
+    def _hit(self, stage: str) -> None:
+        self.seen.add(stage)
+        self.counts[stage] += 1
+
+    def report(self, correct: bool) -> dict:
+        """打一行阶段链摘要并返回统计（供全场汇总）。"""
+        chain = [s for s in STAGE_ORDER if s in self.seen]
+        # 卡点 = 到达的最后一个阶段；若全到齐则是提交/判定环节
+        last = chain[-1] if chain else "INIT"
+        # 缺口 = 从未出现的阶段（按链路顺序）
+        missing = [s for s in STAGE_ORDER if s not in self.seen]
+        secs = int(time.time() - self.started)
+        label = " → ".join(STAGE_CN[s] for s in chain)
+        gap = "/".join(STAGE_CN[s] for s in missing) or "无"
+        log(f"[stage] {self.code} 链路={label} | 停于={STAGE_CN[last]} "
+            f"| 未见阶段={gap} | 阶段计数="
+            + ",".join(f"{STAGE_CN[s]}:{self.counts[s]}" for s in STAGE_ORDER)
+            + f" | status={self.last_status or '?'} findings={self.max_findings} "
+            f"tokens={self.tokens} elapsed={secs}s workers="
+            + ",".join(f"{k}:{v}" for k, v in sorted(self.worker_kinds.items())))
+        if self.errors:
+            for e in self.errors[:5]:
+                log(f"[stage]   {self.code} activity 错误: {e}")
+        rec = {"code": self.code, "correct": correct, "reached": chain,
+               "missing": missing, "last": last, "findings": self.max_findings,
+               "tokens": self.tokens, "secs": secs}
+        with _stage_stats_lock:
+            _stage_stats.append(rec)
+        return rec
+
+
+def report_stage_summary() -> None:
+    """全场结束打一张阶段到达表：0 分时直接看出集体卡在哪一段。"""
+    if not STAGE_DIAG or not _stage_stats:
+        return
+    log("[stage] ===== 全场阶段诊断（只读观测，不改变解题） =====")
+    for s in STAGE_ORDER:
+        hit = sum(1 for r in _stage_stats if s in r["reached"])
+        log(f"[stage] 到达 {STAGE_CN[s]}: {hit}/{len(_stage_stats)}")
+    # 集体卡点：统计每题"停于"的阶段分布
+    stops: dict[str, int] = {}
+    for r in _stage_stats:
+        stops[r["last"]] = stops.get(r["last"], 0) + 1
+    log("[stage] 停于分布: " + ", ".join(
+        f"{STAGE_CN[s]}={stops[s]}" for s in STAGE_ORDER if stops.get(s)))
+    hits = sum(1 for r in _stage_stats if r["correct"])
+    log(f"[stage] 命中 flag {hits}/{len(_stage_stats)}；"
+        f"未命中且未见 PROOF 的题="
+        f"{sum(1 for r in _stage_stats if not r['correct'] and 'PROOF' not in r['reached'])}")
+
+
 def grab_baize_errors(code: str, tail_lines: int = 25) -> None:
     """把白泽日志尾部的关键故障行打到 stdout。
 
@@ -571,11 +768,14 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
         )
         task_id = baize.create_task(desc, TASK_GOAL)
         log(f"[solve] {code} 任务 id={task_id}")
+        tracker = StageTracker(code, task_id) if STAGE_DIAG else None
         quiet_since = time.time()
         best = -1
         while time.time() < own_deadline:
             t = baize.task(task_id)
             if t:
+                if tracker:
+                    tracker.feed_task(t)
                 f = t.get("findings") or {}
                 total = sum(int(f.get(k, 0) or 0) for k in ("critical", "high", "medium", "low"))
                 status = t.get("status", "")
@@ -589,6 +789,9 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
                     time.sleep(3)
                     log(f"[solve] {code} 任务终态 status={status} findings={best}")
                     break
+            # 诊断：只读拉一次执行轨迹（每轮一次，增量 since=cursor，不写任何状态）
+            if tracker:
+                tracker.feed_activity(baize)
             time.sleep(15)
         md = baize.pentest_report_md(task_id)
         flags = [f for f in extract_flags(md) if not is_junk(f)]
@@ -602,6 +805,10 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
                 break
             if res.get("duplicate"):
                 break
+        # 诊断摘要：无论成败都打一行阶段链，成功题也能看出走通的打法路径。
+        # 该调用只 append 统计 + 打日志，不改变 result、不影响提交判定。
+        if tracker:
+            tracker.report(bool(result.get("correct")))
         if not result.get("correct"):
             # 拿不到分就把白泽侧的真错误搬出来，避免又一次"0 分且不知因"。
             grab_baize_errors(code)
@@ -650,6 +857,7 @@ def run() -> int:
         pool.submit(lambda ch=ch: solve_one(ch, baize, deadline))
     pool.wait_all()
     log(f"[done] 处理 {len(todo)} 题，命中 flag {pool.hits} 个")
+    report_stage_summary()
     return 0
 
 

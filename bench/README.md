@@ -131,6 +131,21 @@ SOLVER_LLM_TRIES  = 9
    `POST .../submit` → `POST .../challenges/close` 释放名额
 8. **题解不出时自动诊断**：把白泽日志里的 `model_error`/`规划出错` 等故障行搬到
    stdout（容器跑完即毁，日志留不住，平台审计只看 stdout）——这样下次失败不再是黑箱。
+9. **阶段级诊断**（`SOLVER_STAGE_DIAG=1`，默认开）：每题打一行 `[stage]` 阶段链，
+   全场结束打到达率表。六阶段取自 PentestEval 的思路：
+
+   ```
+   建任务 → 规划 → 侦察 → 发现 → 利用 → 取旗/登记
+   ```
+
+   - 数据来源**只读**：`GET /api/exploration/activity?task=<id>&since=<seq>`
+     （增量游标，不重复计数）+ task DTO 的 findings/tokens/status。
+   - 归类规则：worker=planner → 规划；kind=finding → 取旗；其余先按 summary
+     动作词、再按 tool 名兜底（`http_request` 这类通用工具按 summary 定性，
+     避免把「利用阶段的 HTTP 请求」误降级成侦察）；`tool_result` 回显跳过。
+   - **零行为改动**：不调用任何写接口、不改 task/goal/轮询/提交；读失败一律
+     fail-open。0 分时看「停于分布」和「未见阶段」就知道是集体卡在规划、
+     卡在发现，还是根本没到取旗。`SOLVER_STAGE_DIAG=0` 可关闭。
 
 ### 几个刻意的取舍
 
@@ -145,8 +160,8 @@ SOLVER_LLM_TRIES  = 9
 
 ## 六、解题技能（skills）
 
-镜像里预置了 **30 个顶层 skill 目录**（其中 `claude-bughunter` 内含 85 个子技能、
-`anthropic-cybersecurity` 内含 818 个子技能，均作为参考库存在）。分三批来源：
+镜像里预置了 **44 个顶层 skill 目录**（其中 `claude-bughunter` 内含 85 个子技能、
+`anthropic-cybersecurity` 内含 818 个子技能、`hack-skills` 内含 103 个，均作参考库）。来源：
 
 | 来源 | License | 导入方式 | 代表 skill |
 |---|---|---|---|
@@ -154,19 +169,29 @@ SOLVER_LLM_TRIES  = 9
 | `elementalsouls/Claude-BugHunter` | MIT | 85 个全量入 `claude-bughunter/` 参考库 + 15 个精选平铺绑定 | `hunt-ssrf` / `hunt-rce` / `hunt-ntlm-info` 等 |
 | `mukul975/Anthropic-Cybersecurity-Skills` | Apache-2.0 | 818 个子技能全量入 `anthropic-cybersecurity/` 参考库（v5 已导） | 覆盖 34 安全域、6 框架映射 |
 | `cloudflare/security-audit-skill` | MIT | 1 个防御型源码审计 skill，**导入但不绑定**（场景不对口） | `security-audit` |
+| `ljagiello/ctf-skills` | MIT | 12 个全量导入，其中 **4 个精选绑定**（补 CTF 空白） | `ctf-web` / `ctf-pwn` / `ctf-crypto` / `ctf-solve-challenge` |
+| `yaklang/hack-skills` | MIT | 103 个全量导入作参考库，**不绑定**（与现有 18 个高度重叠） | `xxe-xml-external-entity` / `api-recon-and-docs` |
 
-**精选绑定的 15 个 BugHunter skill**（覆盖事件流全部题型）：`hunt-ssrf`（三层内网 SSRF）、
-`hunt-sqli`（SQLi）、`hunt-ssti`（模板注入）、`hunt-xxe`、`hunt-rce`（87 份 bounty 报告）、
-`hunt-file-upload`、`hunt-deserialization`、`hunt-jwt-crypto`、`hunt-auth-bypass`、
-`hunt-ntlm-info`（AD 域凭据复用）、`hunt-idor`、`hunt-oauth`、`hunt-graphql`、
-`hunt-api-misconfig`、`hunt-source-leak`。每个 description 精简到 ~150 字节（触发词+能力），
-**全部 29 个可发现 skill 的 listing 实测 7555/8000 字节，不触发 name-only 降级**。
+**精选绑定的 22 个 skill**：18 个漏扫打法（3 communitytools + 15 BugHunter 精选，
+覆盖事件流全部题型）+ 4 个 CTF（`ctf-solve-challenge` 通用解题流程 / `ctf-web` /
+`ctf-pwn` / `ctf-crypto`，补 Pwn、密码学两个此前完全空白的题类）。
+
+description 精简到 ~130 字节（触发词+能力）。
+**22 个绑定 skill 的 listing 用 norma 算法实测 4034/8000 字节**，不触发 name-only 降级。
+（注意区分：全量 41 个可发现 skill 的 listing 是 8006/8000，**会**触发降级——
+所以全量参考库绝不能整体绑上，精选直绑是必须的。）
+
+**为什么不做"主入口 + 类别入口"的渐进路由**：`hack-skills` 原设计是 1 主入口 +
+6 类别入口 + 103 主题，看似能用 7 个短描述省下数千字节。但白泽运行时
+（`server/assembly.go`）只把 `agent_visibility` 里的 skill 加载进 Registry，
+**未绑定的子 skill 对 agent 完全不可见**，主入口 SKILL.md 里写再多路引也无用。
+所以只能精选直绑，参考库留在镜像里备用。
 
 **白泽的 skill 不会自动生效**：只有 `agent_visibility` 表里可见的 skill 才进 `Skill`
 元工具，LLM 才能按 description 触发调用。`solver.bind_skills()` 在容器启动时把
-`SOLVER_SKILLS`（默认 18 个：3 communitytools + 15 BugHunter 精选）绑给
-`SOLVER_SKILL_AGENTS`（默认 worker/planner/mainagent）。想关掉就设 `SOLVER_SKILLS=`（空）。
-全量参考库（`claude-bughunter` / `anthropic-cybersecurity` / `security-audit`）不绑定，
+`SOLVER_SKILLS`（默认 22 个）绑给 `SOLVER_SKILL_AGENTS`（默认 worker/planner/mainagent）。
+想关掉就设 `SOLVER_SKILLS=`（空）。全量参考库（`claude-bughunter` /
+`anthropic-cybersecurity` / `security-audit` / `hack-skills` / 未绑定的 CTF）不绑定，
 文件在镜像里备用，需要时把名字加进 `SOLVER_SKILLS` 即可。
 
 导入新 skill 的完整流程：
@@ -197,10 +222,11 @@ SOLVER_LLM_TRIES  = 9
    同步进构建上下文再 build。**重建镜像前务必 `ls /home/kali/tsec-build/skills/` 确认非空。**
 6. **skill 数量与上下文预算**：norma 的 skill 列表有 8000 **字节**预算（Go `len()` 按字节算，
    中文 1 字 = 3 字节），超了会降级成 name-only（模型仍可调用但看不到触发描述）。
-   v6 起 29 个可发现 skill 的 listing 实测 7555/8000 字节——BugHunter 原始 description
-   平均 597 字节、单个最长 1017 字节，**直接导入会瞬间爆预算**，所以精选的 15 个都重写成
-   ~150 字节的短触发词。继续加 skill 时：先精简 description，再用
-   `go run /tmp/budget2.go`（模拟 norma listing 算法）实测占用，别凭感觉估。
+   当前绑定的 22 个 skill 用 norma 算法实测 listing 4034/8000 字节；全量 41 个
+   可发现 skill 则是 8006/8000（会降级）。BugHunter 原始 description 平均 597 字节、
+   单个最长 1017 字节，**直接全量导入会瞬间爆预算**，所以精选的都重写成 ~130 字节
+   短触发词。继续加 skill 时：先精简 description，再用模拟 norma listing 算法的
+   脚本实测占用（每次加完必须实测，别凭感觉估；注意按 `name` 字段而非目录名统计）。
 
 ## 七、出问题怎么排查
 
