@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-05T15:21:14+08:00",
+  "generated": "2026-12-05T15:37:17+08:00",
   "skills": {
     "agentic-detections": {
       "origin": "https://github.com/ThreatDefence/agentic-attack-detections",
@@ -24,6 +24,12 @@
       "pinned": "2026-12-05",
       "tree_hash": "cdaf7eb5b02667ec13489e32e5e6ac4b8c327f39e1e988327aaba8a7d596ed80"
     },
+    "claude-bughunter": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "fdfc0e421633577f12e8aa269866a225d93180a6d9a6706efa146a022b48f3e1"
+    },
     "cyber-monster": {
       "origin": "https://github.com/W4L33Dx/Cyber-Monster",
       "pinned": "2026-12-05",
@@ -33,6 +39,96 @@
       "origin": "local:self-made",
       "pinned": "2026-12-05",
       "tree_hash": "f0c628196d4590a4a97202eb447400f9461310018165576503fbb70398e6ee20"
+    },
+    "hunt-api-misconfig": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "040b60551145c1dd2918c15440a3fe27858de18f0b1a425d74271d48849eb3b8"
+    },
+    "hunt-auth-bypass": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "b1f4e0da20f0d15a95e72f64f68ca9515a07598c3494508d7e40f93fa2f6c3c3"
+    },
+    "hunt-deserialization": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "fc327dbb5ca4d74fcc8df7e105df40d22e9f8e0c4a34939774d8a907323362ef"
+    },
+    "hunt-file-upload": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "918413b52767c20a4a6cec6eb49ad7c4926e991a3ee7c524b1414a98cbe227d9"
+    },
+    "hunt-graphql": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "5c64c0d60d57ce3a9343e8d2927dc25f96ab72889548a6105cde45cb025eeb67"
+    },
+    "hunt-idor": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "50b4cdcd51e255da200ed7acbb686984e9ea4265755e82c359601ec98737bca4"
+    },
+    "hunt-jwt-crypto": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "e08ae215eee78e97b3618021c7dfb94c2fbc3fe54f30a089413349aafad7239a"
+    },
+    "hunt-ntlm-info": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "78f37dbca29484973e5f543447d49509622bfd3ec14a02dddc98a8de64a481de"
+    },
+    "hunt-oauth": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "0d97b9f6ec1d91366a963d5939a12f6433dc863d6876e6c6369cc97323a211a8"
+    },
+    "hunt-rce": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "5879767cc76ca382afa0e300decdd4964c352f8caa4fcca8e10dc296aba13275"
+    },
+    "hunt-source-leak": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "a6d16f8c146008538b6005ed7ba185e7cb5e524937f8c6d57e7249a4e8db138d"
+    },
+    "hunt-sqli": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "a913841a668c96743af6866862b31181d12aed1172b157d9808bed9e20a9cc2f"
+    },
+    "hunt-ssrf": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "c17b2ccbf2725c12f0074f7ef5170935d2bbb6f8c047c628b4c8bf8ca81ec6cb"
+    },
+    "hunt-ssti": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "b0440db5e4e9686d5ba0668a2467d52425bfbd669baa4f44cf133fc4807e91b7"
+    },
+    "hunt-xxe": {
+      "origin": "https://github.com/elementalsouls/Claude-BugHunter",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "fca0f3153505430ff20a7cb81d2c95bbfd5d2cdff644175a3c688faa57c97196"
     },
     "injection": {
       "origin": "https://github.com/transilienceai/communitytools",
@@ -59,6 +155,12 @@
       "origin": "local:self-made",
       "pinned": "2026-12-05",
       "tree_hash": "da0a0aaed71e2809d997ea09193bff0b56f9bf1d4d74071d0dbc5c7f015d6e62"
+    },
+    "security-audit": {
+      "origin": "https://github.com/cloudflare/security-audit-skill",
+      "license": "MIT",
+      "pinned": "2026-12-05",
+      "tree_hash": "5db66b10cb1d1120eded16e443dd47ba8a54dfc40432afe9eb94a21b13351899"
     },
     "server-side": {
       "origin": "https://github.com/transilienceai/communitytools",

@@ -58,9 +58,17 @@ LLM_MODELS = [m.strip() for m in
 # TSecBench 解题增强：要绑给白泽 agent 的渗透 skill（目录名）。
 # 默认导入的 3 个打法 skill 直接命中 T-Vuls 题型（注入/SSRF/认证与凭据）。
 # 设为空串可关闭；逗号/分号分隔。详见 bench/README.md。
+# 默认绑定集：3 个 communitytools 打法 + 15 个 BugHunter 精选（覆盖 AD域/命令注入/SSTI/XXE/
+# SQLi/SSRF/文件上传/反序列化/JWT/认证绕过/内网探测）。description 已精简，29 个 skill
+# 的 listing 实测 7555/8000 字节，不会触发 name-only 降级。
+_DEFAULT_SKILLS = (
+    "injection,server-side,authentication,"
+    "hunt-ssrf,hunt-sqli,hunt-ssti,hunt-xxe,hunt-rce,hunt-file-upload,"
+    "hunt-deserialization,hunt-jwt-crypto,hunt-auth-bypass,hunt-ntlm-info,"
+    "hunt-idor,hunt-oauth,hunt-graphql,hunt-api-misconfig,hunt-source-leak"
+)
 SOLVER_SKILLS = [s.strip() for s in
-                 os.environ.get("SOLVER_SKILLS",
-                                "injection,server-side,authentication").replace(";", ",").split(",")
+                 os.environ.get("SOLVER_SKILLS", _DEFAULT_SKILLS).replace(";", ",").split(",")
                  if s.strip()]
 # 哪些 agent 需要这些 skill。worker 是主力；planner/mainagent 也带上便于拆题和复盘。
 SOLVER_SKILL_AGENTS = [a.strip() for a in

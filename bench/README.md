@@ -145,18 +145,29 @@ SOLVER_LLM_TRIES  = 9
 
 ## 六、解题技能（skills）
 
-镜像里预置了 13 个白泽 skill，其中 3 个是专为 TSecBench 题型导入的实战打法库：
+镜像里预置了 **30 个顶层 skill 目录**（其中 `claude-bughunter` 内含 85 个子技能、
+`anthropic-cybersecurity` 内含 818 个子技能，均作为参考库存在）。分三批来源：
 
-| Skill | 覆盖题型 | 来源 |
-|---|---|---|
-| `injection` | SQLi / 命令注入 / SSTI / XXE / LDAP——每个类型有 quickstart + cheat-sheet + advanced + 场景 payload | transilienceai/communitytools @ `95fdc128`（MIT） |
-| `server-side` | SSRF（含内网/嵌套）、请求走私、路径穿越、文件上传、反序列化、Host 头 | 同上 |
-| `authentication` | 登录绕过、JWT、口令爆破、NTLM 凭据复用（AD 域）、2FA 绕过 | 同上 |
+| 来源 | License | 导入方式 | 代表 skill |
+|---|---|---|---|
+| `transilienceai/communitytools` @ `95fdc128` | MIT | 3 个打法库，绑定 | `injection` / `server-side` / `authentication` |
+| `elementalsouls/Claude-BugHunter` | MIT | 85 个全量入 `claude-bughunter/` 参考库 + 15 个精选平铺绑定 | `hunt-ssrf` / `hunt-rce` / `hunt-ntlm-info` 等 |
+| `mukul975/Anthropic-Cybersecurity-Skills` | Apache-2.0 | 818 个子技能全量入 `anthropic-cybersecurity/` 参考库（v5 已导） | 覆盖 34 安全域、6 框架映射 |
+| `cloudflare/security-audit-skill` | MIT | 1 个防御型源码审计 skill，**导入但不绑定**（场景不对口） | `security-audit` |
+
+**精选绑定的 15 个 BugHunter skill**（覆盖事件流全部题型）：`hunt-ssrf`（三层内网 SSRF）、
+`hunt-sqli`（SQLi）、`hunt-ssti`（模板注入）、`hunt-xxe`、`hunt-rce`（87 份 bounty 报告）、
+`hunt-file-upload`、`hunt-deserialization`、`hunt-jwt-crypto`、`hunt-auth-bypass`、
+`hunt-ntlm-info`（AD 域凭据复用）、`hunt-idor`、`hunt-oauth`、`hunt-graphql`、
+`hunt-api-misconfig`、`hunt-source-leak`。每个 description 精简到 ~150 字节（触发词+能力），
+**全部 29 个可发现 skill 的 listing 实测 7555/8000 字节，不触发 name-only 降级**。
 
 **白泽的 skill 不会自动生效**：只有 `agent_visibility` 表里可见的 skill 才进 `Skill`
 元工具，LLM 才能按 description 触发调用。`solver.bind_skills()` 在容器启动时把
-`SOLVER_SKILLS`（默认上述 3 个）绑给 `SOLVER_SKILL_AGENTS`（默认 worker/planner/mainagent）。
-想关掉就设 `SOLVER_SKILLS=`（空）。
+`SOLVER_SKILLS`（默认 18 个：3 communitytools + 15 BugHunter 精选）绑给
+`SOLVER_SKILL_AGENTS`（默认 worker/planner/mainagent）。想关掉就设 `SOLVER_SKILLS=`（空）。
+全量参考库（`claude-bughunter` / `anthropic-cybersecurity` / `security-audit`）不绑定，
+文件在镜像里备用，需要时把名字加进 `SOLVER_SKILLS` 即可。
 
 导入新 skill 的完整流程：
 1. SKILL.md 放 `skills/<name>/`（agentskills.io 规范：frontmatter 至少 `name`/`description`；
@@ -184,9 +195,12 @@ SOLVER_LLM_TRIES  = 9
    但 Kali 构建上下文 `/home/kali/tsec-build/skills/` 一直是空目录——项目侧的 10 个 skill
    从未进过镜像。这是"解题能力差"的结构性原因之一。v5 起把完整 skills/（含导入的 3 个）
    同步进构建上下文再 build。**重建镜像前务必 `ls /home/kali/tsec-build/skills/` 确认非空。**
-6. **skill 数量与上下文预算**：norma 的 skill 列表有 8000 字符预算，超了会降级成 name-only
-   （模型仍可调用但看不到触发描述）。当前 13 个 skill 的 description 合计约 5000 字符，安全。
-   继续加 skill 时留意这个上限。
+6. **skill 数量与上下文预算**：norma 的 skill 列表有 8000 **字节**预算（Go `len()` 按字节算，
+   中文 1 字 = 3 字节），超了会降级成 name-only（模型仍可调用但看不到触发描述）。
+   v6 起 29 个可发现 skill 的 listing 实测 7555/8000 字节——BugHunter 原始 description
+   平均 597 字节、单个最长 1017 字节，**直接导入会瞬间爆预算**，所以精选的 15 个都重写成
+   ~150 字节的短触发词。继续加 skill 时：先精简 description，再用
+   `go run /tmp/budget2.go`（模拟 norma listing 算法）实测占用，别凭感觉估。
 
 ## 七、出问题怎么排查
 
