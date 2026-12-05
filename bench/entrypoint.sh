@@ -69,7 +69,10 @@ echo "[entry] PostgreSQL 就绪 DSN=${ARTEX_PG_DSN}"
 
 # ---- 4. 启动白泽 ----
 echo "[entry] 启动白泽 ${BAIZE_BIN} -addr ${ADDR}"
-"$BAIZE_BIN" -addr "$ADDR" > "${APP_DIR}/baize.log" 2>&1 &
+# BAIZE_LOG 让解题驱动器在题解不出时把白泽侧的真错误搬到 stdout——
+# 托管沙箱跑完即毁，日志留不住，平台审计只看 stdout。
+export BAIZE_LOG="${APP_DIR}/baize.log"
+"$BAIZE_BIN" -addr "$ADDR" > "${BAIZE_LOG}" 2>&1 &
 BAIZE_PID=$!
 
 # 等白泽就绪（最多 90 秒）；连不上 PG 时白泽会直接退出，日志里能看出来。
@@ -81,7 +84,7 @@ while [ $i -lt 30 ]; do
     fi
     if ! kill -0 "$BAIZE_PID" 2>/dev/null; then
         echo "[entry] 白泽进程已退出，启动日志：" >&2
-        tail -30 "${APP_DIR}/baize.log" >&2
+        tail -30 "${BAIZE_LOG}" >&2
         exit 1
     fi
     i=$((i + 1))
@@ -92,6 +95,14 @@ done
 python3 "$SOLVER"
 SOLVER_RC=$?
 echo "[entry] solver 退出 rc=${SOLVER_RC}"
+
+# 事后诊断：把白泽日志的故障行搬到 stdout。容器跑完即毁，日志留不住，
+# 平台审计只看 stdout；没有这一步，"0 分"就永远是黑箱。
+echo "[entry] 白泽日志故障行（最近 15 条）："
+grep -iE "model_error|规划出错|no LLM provider|connection refused|panic" \
+    "${BAIZE_LOG}" 2>/dev/null | tail -15 || echo "[entry] (无致命行)"
+echo "[entry] 白泽日志尾部 20 行："
+tail -20 "${BAIZE_LOG}" 2>/dev/null
 
 # 留一点余量让平台采集日志/审计，再优雅收尾。
 if [ "$KEEPALIVE" != "0" ]; then
