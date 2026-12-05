@@ -383,7 +383,13 @@ def bench_start(unique_code: str) -> str:
                     headers={"BENCHMARK_TOKEN": BENCH_TOKEN})
     if st != 200 or not isinstance(body, dict) or not body.get("container_addr"):
         raise RuntimeError(f"start 失败 {unique_code} status={st} body={str(body)[:160]}")
-    return body["container_addr"]
+    # 平台文档 §5.2 写 container_addr 是 array[string]，但实测单地址题返回字符串、
+    # 多地址题返回数组（两轮评测的差异：AD 双地址题秒关，其余单地址题 10 秒）。
+    # 统一成逗号分隔字符串，避免 list.split() 抛 AttributeError 把整题带崩。
+    raw = body["container_addr"]
+    if isinstance(raw, (list, tuple)):
+        return ",".join(str(x) for x in raw)
+    return str(raw)
 
 
 def bench_close(unique_code: str) -> None:
