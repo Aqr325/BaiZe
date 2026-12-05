@@ -55,6 +55,18 @@ LLM_MODELS = [m.strip() for m in
               os.environ.get("SOLVER_LLM_MODELS", "").replace(";", ",").split(",")
               if m.strip()] or [LLM_MODEL]
 
+# TSecBench 解题增强：要绑给白泽 agent 的渗透 skill（目录名）。
+# 默认导入的 3 个打法 skill 直接命中 T-Vuls 题型（注入/SSRF/认证与凭据）。
+# 设为空串可关闭；逗号/分号分隔。详见 bench/README.md。
+SOLVER_SKILLS = [s.strip() for s in
+                 os.environ.get("SOLVER_SKILLS",
+                                "injection,server-side,authentication").replace(";", ",").split(",")
+                 if s.strip()]
+# 哪些 agent 需要这些 skill。worker 是主力；planner/mainagent 也带上便于拆题和复盘。
+SOLVER_SKILL_AGENTS = [a.strip() for a in
+                       os.environ.get("SOLVER_SKILL_AGENTS", "worker,planner,mainagent").split(",")
+                       if a.strip()]
+
 ADMIN_USER = os.environ.get("BAIZE_ADMIN_USER", "ARTEX")
 
 # 每题/全场时间预算
@@ -141,6 +153,35 @@ class Baize:
             raise RuntimeError(f"auth/login 失败 status={st} body={str(body)[:120]}")
         self.token = token
         log("[auth] 登录成功，token 已获取")
+
+    def bind_skills(self) -> None:
+        """把渗透打法 skill 绑给解题 agent（visibility 表）。
+
+        白泽的 skill 不是自动全加载：只有 agent_visibility 里可见的 skill 才会进
+        `Skill` 元工具，LLM 才能按 description 触发调用。托管沙箱每次都是全新
+        PG，所以必须在容器启动阶段显式绑定，不能靠人工预置。
+
+        先 GET 保留已有 MCP 可见性，只覆盖 skill 列表；任一 agent 失败只告警，
+        不让绑定步骤拖垮整场评测（fail-open，与 LLM 自检一致）。
+        """
+        if not SOLVER_SKILLS:
+            log("[skill] SOLVER_SKILLS 为空，跳过绑定")
+            return
+        for key in SOLVER_SKILL_AGENTS:
+            st, body = _req("GET", f"{self.base}/api/agents/{key}/visibility",
+                            headers=self.h())
+            mcp = []
+            if st == 200 and isinstance(body, dict):
+                mcp = body.get("mcp") or []
+            st2, _ = _req("PUT", f"{self.base}/api/agents/{key}/visibility",
+                          headers=self.h(),
+                          body={"mcp": mcp, "skill": SOLVER_SKILLS})
+            if st2 == 200:
+                log(f"[skill] agent={key} 绑定 {len(SOLVER_SKILLS)} 个 skill: "
+                    + ",".join(SOLVER_SKILLS))
+            else:
+                log(f"[skill] 警告：agent={key} 绑定失败 status={st2} "
+                    f"(get={st})，该 agent 可能看不到 skill")
 
     def h(self) -> dict:
         return {"Authorization": f"Bearer {self.token}"}
@@ -577,6 +618,9 @@ def run() -> int:
         log("错误：白泽未就绪（120 秒超时）")
         return 1
     baize.ensure_auth()
+    # 把渗透打法 skill 绑给解题 agent。必须早于建任务：worker 起跑时就要能看到
+    # Skill 元工具，否则第一波任务无法按题型触发注入/SSRF/认证打法。
+    baize.bind_skills()
     # 网关地址形态由运行时自检决定：逐个候选建 profile + 端到端验证。
     # 第一次评测的教训是猜错地址导致全场 0 分，这里宁可多花几分钟试。
     baize.setup_llm_auto(tries=int(os.environ.get("SOLVER_LLM_TRIES", "3")))

@@ -114,18 +114,22 @@ SOLVER_LLM_TRIES  = 9
 
 1. 等白泽 `/api/health` 就绪
 2. `POST /api/auth/init` 初始化随机强密码（已设置则 403，直接走 login）
-3. 登录拿 JWT → **LLM 端到端自检**：穷举 `(model, base_url)` 组合，每个组合建
+3. 登录拿 JWT → **绑定渗透 skill**：`PUT /api/agents/{key}/visibility` 把
+   `SOLVER_SKILLS` 里的打法 skill 分配给 worker/planner/mainagent。白泽的 skill 不是
+   自动全加载——只有 visibility 表可见的才进 `Skill` 元工具，LLM 才能按 description
+   触发调用。托管沙箱每次全新 PG，必须容器启动时显式绑。
+4. **LLM 端到端自检**：穷举 `(model, base_url)` 组合，每个组合建
    profile → 激活 → 绑 chat/task/agent 三角色 → 用一个「登记漏洞」的自检任务验证。
    **裸 ping 通过不算数**（白泽发的是带 tools 的复杂请求，第一次评测就是裸 ping 通过、
    白泽 model_error 连挂、10 题 92 秒空转 0 分）。只有自检任务真的登记出漏洞才采纳。
-4. `PUT /api/settings` 清空 `egress_allowlist` —— **关闭出网围栏**，否则 Agent 访问靶机
+5. `PUT /api/settings` 清空 `egress_allowlist` —— **关闭出网围栏**，否则 Agent 访问靶机
    会被白泽自己拦下
-5. `GET /openapi/v1/challenges` 拉题 → 过滤 `is_completed`
-6. 每题：`POST .../challenges/start` 拿 `container_addr` → 给白泽建渗透任务
-   （`seed_first_intent: true` 让 worker 免等 planner 直接开跑）→ 轮询 findings 计数 →
-   从 `GET /api/pentest-report?task=<id>&format=md` 抽 flag → `POST .../submit` →
-   `POST .../challenges/close` 释放名额
-7. **题解不出时自动诊断**：把白泽日志里的 `model_error`/`规划出错` 等故障行搬到
+6. `GET /openapi/v1/challenges` 拉题 → 过滤 `is_completed`
+7. 每题：`POST .../challenges/start` 拿 `container_addr`（**数组**，已做 list/str 归一化）
+   → 给白泽建渗透任务（`seed_first_intent: true` 让 worker 免等 planner 直接开跑）→
+   轮询 findings 计数 → 从 `GET /api/pentest-report?task=<id>&format=md` 抽 flag →
+   `POST .../submit` → `POST .../challenges/close` 释放名额
+8. **题解不出时自动诊断**：把白泽日志里的 `model_error`/`规划出错` 等故障行搬到
    stdout（容器跑完即毁，日志留不住，平台审计只看 stdout）——这样下次失败不再是黑箱。
 
 ### 几个刻意的取舍
@@ -139,7 +143,31 @@ SOLVER_LLM_TRIES  = 9
 - **不内置历史答题记忆**：`/app/pgdata` 与 `/app/data` 每次全新，镜像不声明 `VOLUME`，
   solver 不落盘任何答案。这是平台反作弊审计的红线。
 
-## 六、已知风险（如实记录）
+## 六、解题技能（skills）
+
+镜像里预置了 13 个白泽 skill，其中 3 个是专为 TSecBench 题型导入的实战打法库：
+
+| Skill | 覆盖题型 | 来源 |
+|---|---|---|
+| `injection` | SQLi / 命令注入 / SSTI / XXE / LDAP——每个类型有 quickstart + cheat-sheet + advanced + 场景 payload | transilienceai/communitytools @ `95fdc128`（MIT） |
+| `server-side` | SSRF（含内网/嵌套）、请求走私、路径穿越、文件上传、反序列化、Host 头 | 同上 |
+| `authentication` | 登录绕过、JWT、口令爆破、NTLM 凭据复用（AD 域）、2FA 绕过 | 同上 |
+
+**白泽的 skill 不会自动生效**：只有 `agent_visibility` 表里可见的 skill 才进 `Skill`
+元工具，LLM 才能按 description 触发调用。`solver.bind_skills()` 在容器启动时把
+`SOLVER_SKILLS`（默认上述 3 个）绑给 `SOLVER_SKILL_AGENTS`（默认 worker/planner/mainagent）。
+想关掉就设 `SOLVER_SKILLS=`（空）。
+
+导入新 skill 的完整流程：
+1. SKILL.md 放 `skills/<name>/`（agentskills.io 规范：frontmatter 至少 `name`/`description`；
+   description 写清 **what + when**，中英都写利于中文任务匹配）
+2. 重钉 provenance：`go run ./cmd/skillprovenance -dir skills`（**必须**，否则 hash 不匹配
+   会被当篡改隔离，agent 永远看不到）
+3. 校验：`go run ./cmd/skillprovenance -dir skills -verify`
+4. 重建镜像：**先确认构建上下文的 `skills/` 目录非空**——Kali 上 `/home/kali/tsec-build/skills/`
+   曾经是空的，导致 v1~v4 镜像里白泽一个 skill 都没有（见下）
+
+## 七、已知风险（如实记录）
 
 1. **SenseNova 没上过 TSecBench 榜**。榜上跑分主力是 kimi-k3 / glm / minimax。
    `token.sensenova.cn` 在白名单内、T-Vuls 支持，但"能通"和"能拿分"是两回事。
@@ -152,6 +180,13 @@ SOLVER_LLM_TRIES  = 9
    但白泽发的是带 `tools` 的复杂请求，网关侧被拒。结果白泽目标拆解成功 1 次（61 tokens）
    后，worker/planner 全部 `model_error`，10 题 92 秒空转。**教训：LLM 可用性必须用白泽
    真任务端到端验证，不能靠 HTTP 裸 ping。** 现在的 `setup_llm_auto` 就是这样做的。
+5. **前四版镜像里 skills 是空的**（v5 已修）：Dockerfile 有 `COPY skills/ /app/skills/`，
+   但 Kali 构建上下文 `/home/kali/tsec-build/skills/` 一直是空目录——项目侧的 10 个 skill
+   从未进过镜像。这是"解题能力差"的结构性原因之一。v5 起把完整 skills/（含导入的 3 个）
+   同步进构建上下文再 build。**重建镜像前务必 `ls /home/kali/tsec-build/skills/` 确认非空。**
+6. **skill 数量与上下文预算**：norma 的 skill 列表有 8000 字符预算，超了会降级成 name-only
+   （模型仍可调用但看不到触发描述）。当前 13 个 skill 的 description 合计约 5000 字符，安全。
+   继续加 skill 时留意这个上限。
 
 ## 七、出问题怎么排查
 

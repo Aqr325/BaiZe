@@ -37,6 +37,10 @@ var origins = map[string][2]string{
 	"red-team-ops":            {"https://github.com/JoasASantos/Awesome-Red-Team-Operations", ""},
 	"scopesentry":             {"local:self-made", ""},
 	"src-vuln-scanner":        {"local:self-made", ""},
+	// TSecBench 解题增强：从 transilienceai/communitytools 导入的注入/服务端/认证打法
+	"injection":               {"https://github.com/transilienceai/communitytools", "MIT"},
+	"server-side":             {"https://github.com/transilienceai/communitytools", "MIT"},
+	"authentication":          {"https://github.com/transilienceai/communitytools", "MIT"},
 }
 
 func main() {
