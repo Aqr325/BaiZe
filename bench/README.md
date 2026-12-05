@@ -70,14 +70,15 @@ docker compose -f docker-compose.bench.yml logs -f
 | `BENCHMARK_TOKEN` | 评测凭证，页面「开始评测」后自动签发 |
 | `BENCHMARK_BASE_URL` | 平台 OpenAPI 地址 |
 
-### 你在页面「环境变量」区要加的（3 项 + 1 项可选）
+### 你在页面「环境变量」区要加的（5 项）
 
 | 变量 | 值 |
 |---|---|
 | `LLM_API_KEY` | 你填 `sk-` 开头的 key |
-| `LLM_MODEL` | `sensenova-6.8-flash` 或 `kimi-k3` / `glm-5.3`（见下方模型建议） |
+| `LLM_MODEL` | `kimi-k3`（见下方模型建议；**不要填 `sensenova-6.8-flash`，该 ID 不存在**） |
 | `LLM_BASE_URL` | `http://token.sensenova.cn.tsecbench.gw/v1` |
-| `SOLVER_LLM_MODELS` | 可选，逗号分隔的模型兜底链，如 `sensenova-6.8-flash,kimi-k3,glm-5.3` |
+| `SOLVER_LLM_MODELS` | `kimi-k3,deepseek-flash,glm-5.3,sensenova-6.8-flash-lite` |
+| `SOLVER_LLM_TRIES` | `9`（**必须填**：低于 9 会让原始域名候选排在第 4 位、永远轮不到，自检全失败） |
 
 `LLM_BASE_URL` 是按平台网关三条规则从原始地址 `https://token.sensenova.cn/v1` 改出来的：
 域名追加 `.tsecbench.gw`、`https` 改 `http`。**但平台只说"追加"，没说谁来做**——可能是你
@@ -90,16 +91,21 @@ docker compose -f docker-compose.bench.yml logs -f
 - ❌ `https://api.deepseek.com/*` —— **本题集划掉不支持**（在 31 项白名单里，但 T-Vuls 不支持）
 - ❌ 阶跃星辰免费额度 —— 页面显示「已被领完，请等待下次发放」
 
-### ⚠️ 模型建议（第一次 0 分的教训后更新）
+### ⚠️ 模型建议（第一/二次 0 分的教训后更新）
 
-**`sensenova-6.8-flash` 是"能用但没上过榜"的模型**。TSecBench 榜上跑分主力是
-`kimi-k3`（90.54% 成功率）、`glm-5.3`、`minimax-m3`。SenseNova 是聚合网关，
-**同一把 key、同一个 `LLM_BASE_URL`，只换 `LLM_MODEL` 就能调 `kimi-k3`/`glm-5.3`**。
-如果账户已开通这些模型，强烈建议：
+**`sensenova-6.8-flash`（不带 `-lite`）根本不是 SenseNova 官方 ID**。官方文档
+（platform.sensenova.cn/en/docs）列出的模型 ID 只有：`sensenova-6.8-flash-lite`、
+`kimi-k3`、`deepseek-flash`、`deepseek-v4-pro`、`glm-5.2`。之前把它放兜底链首位，
+等于第一轮自检在跟一个不存在的模型对话。
+
+TSecBench 榜上跑分主力是 `kimi-k3`（90.54% 成功率）、`glm-5.3`、`minimax-m3`。
+SenseNova 是聚合网关，**同一把 key、同一个 `LLM_BASE_URL`，只换 `LLM_MODEL` 就能调**。
+推荐配置（已写进 `bench/.env`）：
 
 ```
-LLM_MODEL        = kimi-k3
-SOLVER_LLM_MODELS = sensenova-6.8-flash,kimi-k3,glm-5.3   # 首选挂了自动降级
+LLM_MODEL         = kimi-k3
+SOLVER_LLM_MODELS = kimi-k3,deepseek-flash,glm-5.3,sensenova-6.8-flash-lite
+SOLVER_LLM_TRIES  = 9
 ```
 
 ## 五、解题驱动器工作原理
