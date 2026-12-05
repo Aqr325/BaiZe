@@ -1,0 +1,59 @@
+# TSecBench 托管 Agent 评测镜像。与运行镜像 Dockerfile 的区别：
+#   - 不做 UI 交付 → 不装 Node、不装 Playwright/chromium（那套 ~1.5GB，
+#     平台硬限 3GB，留着就没余量了）。
+#   - 保留常用渗透工具链（nmap/sqlmap/nikto/whatweb），Agent 要用。
+#   - 预编译静态二进制，构建期不联网编译。
+#
+# 构建前需先准备二进制（同主 Dockerfile）：
+#   cd web && npm run build:static && cd ..
+#   cp -r web/out server/webui/dist
+#   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/artex ./cmd/artex
+#
+# 构建 + 导出：
+#   docker build -f Dockerfile.bench -t baize-tsecbench:latest .
+#   docker save baize-tsecbench:latest | gzip > agent.tar.gz
+#
+# 镜像里不含任何密钥；运行时由平台注入 BENCHMARK_TOKEN / BENCHMARK_BASE_URL，
+# LLM_API_KEY / LLM_MODEL / LLM_BASE_URL 由用户在平台页面添加为环境变量。
+# 基础镜像走 hub.rat.dev 加速站：docker.io 在很多网络环境不可达，
+# 加速站同源同 tag，构建产物与官方 python:3.12-slim-bookworm 等价。
+FROM hub.rat.dev/library/python:3.12-slim-bookworm
+ARG TARGETARCH
+
+# 渗透工具链。--no-install-recommends 压体积。
+# 注意：nikto 不在 Debian bookworm 官方源（只存在于 Kali 源），故不装；
+# nmap/sqlmap/whatweb 已覆盖资产发现与利用验证所需能力。
+#
+# postgresql 不是可选件：白泽硬依赖 PostgreSQL，DSN 缺失时进程直接退出
+# （"未找到数据库配置…请创建该配置文件或设置环境变量后重试"）。托管沙箱是
+# 单容器，不可能另起 PG 容器，所以必须内嵌一个实例，由 entrypoint 自启动。
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl wget ripgrep jq unzip vim git \
+      tzdata dnsutils iputils-ping netcat-openbsd inetutils-telnet whois \
+      nmap sqlmap whatweb \
+      postgresql \
+    && rm -rf /var/lib/apt/lists/*
+
+# Agent 侧常用 Python 库（scapy 抓包分析 / requests 探测 / 解析）。
+RUN pip install --no-cache-dir --break-system-packages \
+      requests beautifulsoup4 lxml scapy paramiko cryptography
+
+WORKDIR /app
+ENV TZ=Asia/Shanghai
+ENV PYTHONUNBUFFERED=1
+
+# 预编译好的对应架构二进制。注意真实二进制名是 baize。
+COPY dist/${TARGETARCH}/artex /app/baize
+# 解题驱动器 + 入口脚本
+COPY bench/solver.py /app/bench/solver.py
+COPY bench/entrypoint.sh /app/entrypoint.sh
+# 技能库（若存在则带入，帮助 Agent 生成利用代码）
+COPY skills/ /app/skills/
+RUN chmod +x /app/baize /app/entrypoint.sh
+
+# 每次全新数据目录；不声明 VOLUME，避免平台挂载持久卷造成"历史记忆"嫌疑。
+RUN mkdir -p /app/data
+
+EXPOSE 8787 8788
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD []
