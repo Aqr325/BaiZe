@@ -41,6 +41,26 @@ var origins = map[string][2]string{
 	"injection":               {"https://github.com/transilienceai/communitytools", "MIT"},
 	"server-side":             {"https://github.com/transilienceai/communitytools", "MIT"},
 	"authentication":          {"https://github.com/transilienceai/communitytools", "MIT"},
+	// TSecBench 解题增强：从 elementalsouls/Claude-BugHunter 导入的漏洞打法（MIT）。
+	// claude-bughunter 是 85 个子技能的全量参考库（不绑定 agent）；其余 15 个是精选绑定副本。
+	"claude-bughunter":        {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-ssrf":               {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-sqli":               {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-ssti":               {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-xxe":                {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-rce":                {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-file-upload":        {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-deserialization":    {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-jwt-crypto":         {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-auth-bypass":        {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-ntlm-info":          {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-idor":               {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-oauth":              {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-graphql":            {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-api-misconfig":      {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	"hunt-source-leak":        {"https://github.com/elementalsouls/Claude-BugHunter", "MIT"},
+	// Cloudflare 官方防御型源码审计 skill（导入备用，不绑定 agent，避免占用发现预算）
+	"security-audit":          {"https://github.com/cloudflare/security-audit-skill", "MIT"},
 }
 
 func main() {
