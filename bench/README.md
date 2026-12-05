@@ -1,0 +1,137 @@
+# TSecBench 托管 Agent 评测 —— 构建与配置手册
+
+白泽（baize）接入腾讯 TSecBench **托管 Agent 评测**的完整动线。托管模式是平台在你的
+Docker 镜像里跑题：镜像一旦上传就是黑盒，**改不了、进不去**，所以一切必须在这一步做对。
+
+## 一、镜像构成
+
+| 文件 | 作用 |
+|---|---|
+| `Dockerfile.bench` | 评测镜像构建文件（工具链 + 内嵌 PostgreSQL + 预编译二进制） |
+| `bench/solver.py` | 解题驱动器：容器一起来就自动解题，无人值守 |
+| `bench/entrypoint.sh` | 唯一 ENTRYPOINT：先起 PG，再起白泽，再跑 solver |
+| `bench/.env.example` | 环境变量模板（**只用于本地自测**，正式评测全由平台注入） |
+
+基础镜像走 `hub.rat.dev` 加速站：`docker.io` 在很多网络环境不可达（实测
+`registry-1.docker.io` connection refused），加速站同源同 tag，构建产物等价。
+
+## 二、为什么镜像里要内嵌 PostgreSQL
+
+白泽**硬依赖** PostgreSQL。DSN 缺失时进程直接退出，报错是：
+
+```
+open stores: 未找到数据库配置：环境变量 ARTEX_PG_DSN 未设置，
+且配置文件 /app/config.json 未提供 database（dsn 或 host/user/dbname）
+```
+
+托管沙箱是**单个一次性容器**（8 核 16G / 20G 存储），不可能像本地那样另起一个
+postgres 容器陪跑。所以 `entrypoint.sh` 在容器内 `initdb` + 拉起 PG 15，再用
+`trust` 认证（单容器内部通信，免密码）导出：
+
+```
+ARTEX_PG_DSN=postgres://artex@127.0.0.1:5432/artex?sslmode=disable
+```
+
+## 三、构建
+
+### 1. 准备二进制
+
+```sh
+cd web && npm run build:static && cd ..
+cp -r web/out server/webui/dist
+CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/artex ./cmd/artex
+```
+
+注意：Dockerfile 里的目标路径是 `dist/amd64/artex`，但真实二进制名是 **`baize`**，
+构建产物要落到 `dist/amd64/artex` 这个名字下（Dockerfile 已按此 COPY）。
+
+### 2. 构建 + 导出
+
+```sh
+docker build -f Dockerfile.bench -t baize-tsecbench:latest .
+docker images baize-tsecbench        # 确认 ≤ 3GB
+docker save baize-tsecbench:latest | gzip > agent.tar.gz
+```
+
+本地自测（可选，需要平台 token）：
+
+```sh
+cp bench/.env.example bench/.env     # 填好凭据
+docker compose -f docker-compose.bench.yml up --build -d
+docker compose -f docker-compose.bench.yml logs -f
+```
+
+## 四、平台页面该填什么
+
+### 托管沙箱注入的（不用你填）
+
+| 变量 | 说明 |
+|---|---|
+| `BENCHMARK_TOKEN` | 评测凭证，页面「开始评测」后自动签发 |
+| `BENCHMARK_BASE_URL` | 平台 OpenAPI 地址 |
+
+### 你在页面「环境变量」区要加的（3 项）
+
+| 变量 | 值 |
+|---|---|
+| `LLM_API_KEY` | 你填 `sk-` 开头的 key |
+| `LLM_MODEL` | `sensenova-6.8-flash`（**别用 flash-lite**，轻量版跑分没智力） |
+| `LLM_BASE_URL` | `http://token.sensenova.cn.tsecbench.gw/v1` |
+
+`LLM_BASE_URL` 是按平台网关三条规则从原始地址 `https://token.sensenova.cn/v1` 改出来的：
+域名追加 `.tsecbench.gw`、`https` 改 `http`。solver 会先探测改写地址、失败再回退原始
+域名，两种网关形态都不会死。
+
+### 选模型时的白名单口径（T-Vuls 题集）
+
+- ✅ `https://token.sensenova.cn/*` —— 支持，本次选用
+- ❌ `https://api.deepseek.com/*` —— **本题集划掉不支持**（在 31 项白名单里，但 T-Vuls 不支持）
+- ❌ 阶跃星辰免费额度 —— 页面显示「已被领完，请等待下次发放」
+
+## 五、解题驱动器工作原理
+
+`solver.py` 的完整链路（容器启动后自动执行，不需要人点任何东西）：
+
+1. 等白泽 `/api/health` 就绪
+2. `POST /api/auth/init` 初始化随机强密码（已设置则 403，直接走 login）
+3. 登录拿 JWT → `POST /api/llm/profiles` 建 profile → 激活 → 绑 chat/task/agent 三角色
+4. `PUT /api/settings` 清空 `egress_allowlist` —— **关闭出网围栏**，否则 Agent 访问靶机
+   会被白泽自己拦下
+5. `GET /openapi/v1/challenges` 拉题 → 过滤 `is_completed`
+6. 每题：`POST .../challenges/start` 拿 `container_addr` → 给白泽建渗透任务
+   （`seed_first_intent: true` 让 worker 免等 planner 直接开跑）→ 轮询 findings 计数 →
+   从 `GET /api/pentest-report?task=<id>&format=md` 抽 flag → `POST .../submit` →
+   `POST .../challenges/close` 释放名额
+
+### 几个刻意的取舍
+
+- **活跃容器上限 3**（平台硬限）：默认 `SOLVER_MAX_ACTIVE=2`，留 1 个余量给平台记账误差。
+- **单题 15 分钟**（`SOLVER_SEC_PER_CHALLENGE=900`）、**全场 110 分钟**
+  （`SOLVER_TOTAL_SECONDS=6600`，T-Vuls 限时 2h，留 10 分钟收尾）。
+- **flag 抽取**：先匹配 `flag{...}` / `flag[..]{...}` / `CTF{...}` 等花括号格式并排在最前，
+  再退化到 24+ 位长 token；`is_junk()` 过滤纯单词、URL、路径。submit 返回 409（重复）
+  时视为幂等、停止该题后续候选，不会无限重试。
+- **不内置历史答题记忆**：`/app/pgdata` 与 `/app/data` 每次全新，镜像不声明 `VOLUME`，
+  solver 不落盘任何答案。这是平台反作弊审计的红线。
+
+## 六、已知风险（如实记录）
+
+1. **SenseNova 没上过 TSecBench 榜**。榜上跑分主力是 kimi-k3 / glm / minimax。
+   `token.sensenova.cn` 在白名单内、T-Vuls 支持，但"能通"和"能拿分"是两回事。
+2. **镜像里没有 Playwright/chromium**（那套约 1.5GB，平台硬限 3GB）。白泽的 browser MCP
+   工具在评测镜像里不可用；若某题必须用浏览器，会答不出。
+3. **单容器串行上限**：`SOLVER_MAX_ACTIVE=2` 意味着 10 题串行处理，2 小时预算下平均每题
+   12 分钟。若前期卡题，后面的题会被时间预算截断。
+
+## 七、出问题怎么排查
+
+```sh
+# 镜像内白泽启动失败时，entrypoint 会打印启动日志尾部
+docker compose -f docker-compose.bench.yml logs
+# 本地手动起 PG 验证白泽
+ARTEX_PG_DSN="postgres://artex@127.0.0.1:5432/artex?sslmode=disable" \
+  ./dist/baize-linux-amd64 -addr :8787
+```
+
+solver 的每一步都带 `[...]` 前缀日志（`[auth]` `[llm]` `[fence]` `[bench]` `[solve]`），
+按顺序看到哪一步断，问题就在哪一步。
