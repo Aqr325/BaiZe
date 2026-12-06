@@ -99,3 +99,4 @@ mcp-servers/
 release/
 egress-guard/
 knowledge/
+server/scenario_decisions.log
