@@ -66,3 +66,36 @@ posture-runs/
 
 # benchmark runner output (one dir per run)
 benchmark-results/
+
+# Go build caches (never commit)
+.golang/
+.toolchain/
+
+# Local build artifacts / tooling (not source)
+desktop/node_modules/
+desktop/dist/
+desktop/baize.exe
+desktop/baize-linux-amd64
+desktop/jwt.key
+desktop/dist-build.log
+skills/cyber-monster/
+server/webui/
+tools/skillspector/
+web/out.prev-1124/
+web/.next.prev-1124/
+web/stage-test/
+
+# Local binaries / logs / scan data (not source)
+*.exe
+*.log
+api-recon-scan.json
+mcp-servers/hexstrike-ai/hexstrike_server.py
+mcp-servers/hexstrike-ai/hexstrike_mcp.py
+knowledge/data/cwe.json
+knowledge/data/attack.json
+docs/白泽-skills体检-skillspector-2026-11-23.md
+mcp-servers/hexstrike-ai/assets/
+mcp-servers/
+release/
+egress-guard/
+knowledge/
