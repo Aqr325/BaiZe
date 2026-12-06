@@ -1,5 +1,4 @@
 "use client";
-
 import * as React from "react";
 
 import {
@@ -50,39 +49,39 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSideQuestions } from "@/hooks/use-side-questions";
-import { intlLocale, t } from "@/i18n";
+import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api, openSSE } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
-import { formatBytes, formatDurationMs, formatTokens } from "@/lib/format";
 import { MOCK } from "@/lib/mock/enabled";
-import { setVisibleInterval } from "@/lib/polling";
 import { isBtwCommand } from "@/lib/side-questions";
 import { taskAssetSourceLabel, taskAssetTypeLabel } from "@/lib/task-assets";
 import type {
   Activity,
+  ChatAttachment,
   IntentAsset,
-  InterceptPendingSummary,
+  InterceptApprovalRow,
   Session,
   SessionStatus,
+  SessionTokenUsage,
   TaskLLMResolution,
+  TaskLLMResolutions,
   TaskNode,
   TokenTotal,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import {
-  emptyState,
-  initSessionsTabState,
-  mergeBySeq,
-  type SessionStore,
-  sessionsTabReducer,
-} from "../_state/sessions-tab.reducer";
-
 // resolutionLabel names the LLM a session runs on. The badge shows this alone and
 // keeps the model id in its tooltip. Env-backed configs can arrive without a name,
 // so fall back to the model id rather than rendering an empty badge.
-function resolutionLabel(r: TaskLLMResolution): string {
-  return r.name || r.model || t("Unnamed config");
+function resolutionLabel(r: TaskLLMResolution, ui: UITranslate): string {
+  return r.name || r.model || ui("screen.3f3bd1799ec1f3");
+}
+
+// fmtBytes renders a human file size for attachment chips (mirrors transcript.tsx).
+function fmtBytes(n: number): string {
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
+  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
+  return `${n} B`;
 }
 
 // ── Reliability model (see docs/task-session-history-sse-remediation.md) ──────────
@@ -109,17 +108,37 @@ function newWorkerMessageRequestID(): string {
   );
 }
 
-// boldMarkup renders a translated sentence whose **marked** spans are bold, so the
-// emphasis can move with Turkish word order instead of splitting the sentence.
-function boldMarkup(text: string): React.ReactNode {
-  return text.split(/\*\*(.+?)\*\*/g).map((part, index) =>
-    // biome-ignore lint/suspicious/noArrayIndexKey: static split of a fixed string
-    index % 2 === 1 ? <strong key={index}>{part}</strong> : <React.Fragment key={index}>{part}</React.Fragment>,
-  );
-}
-
 function workerMessageCharCount(value: string): number {
   return Array.from(value).length;
+}
+
+// One session's lazily-loaded, reverse-paginated cache. `lastTs`/`unread` are kept
+// live even for sessions that were never opened, so the list shows liveness + unread
+// without holding their full history.
+type SessionState = {
+  items: Activity[];
+  loaded: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  hasMore: boolean; // older history remains above the loaded window
+  earliestSeq: number; // earliest loaded id — reverse-pagination anchor
+  unread: number;
+  lastTs: string; // most-recent activity time (drives live badge; updated even when unloaded)
+  error?: string;
+};
+type SessionStore = Record<string, SessionState>;
+
+function emptyState(): SessionState {
+  return {
+    items: [],
+    loaded: false,
+    loading: false,
+    loadingMore: false,
+    hasMore: false,
+    earliestSeq: 0,
+    unread: 0,
+    lastTs: "",
+  };
 }
 
 // sessionKeyOf routes an activity to its stable session key. worker="planner" covers
@@ -132,28 +151,46 @@ function sessionKeyOf(a: Activity): string {
   return "unknown";
 }
 
+// mergeBySeq unions two activity lists by seq (dedup) in ascending seq order. Every
+// data source — latest page, older page, SSE compensation, live tail — goes through
+// this, so history responses can never clobber live records received meanwhile.
+function mergeBySeq(current: Activity[], incoming: Activity[]): Activity[] {
+  if (!incoming.length) return current;
+  const bySeq = new Map<number, Activity>();
+  for (const a of current) bySeq.set(a.seq, a);
+  for (const a of incoming) bySeq.set(a.seq, a);
+  return [...bySeq.values()].sort((p, q) => p.seq - q.seq);
+}
+
 // statusIcon maps a session status to its icon. Worker terminal states are
-// distinct & color-coded: done (green check circle) / stopped (amber slash circle) / error (red X circle) /
-// steps exhausted (violet). running = blue spinner, pending (open) = gray clock.
+// distinct & color-coded: 完成(绿勾圈) / 取消停止(琥珀斜杠圈) / 出错(红叉圈) /
+// 步数耗尽(紫). running=蓝色转圈, pending(待领取)=灰时钟.
 function statusIcon(status: SessionStatus) {
   switch (status) {
-    case "running": // executing
+    case "running": // 执行中
       return <Loader2Icon className="size-3.5 animate-spin text-blue-500" />;
     case "paused":
       return <PauseIcon className="size-3.5 text-amber-500" />;
-    case "pending": // open to claim (open intent)
+    case "pending": // 待领取(open intent)
       return <ClockIcon className="size-3.5 text-muted-foreground" />;
-    case "done": // completed
+    case "done": // 完成
       return <CircleCheckIcon className="size-3.5 text-emerald-500" />;
-    case "stopped": // cancelled/stopped (terminated by the planner)
+    case "stopped": // 取消/停止(被 planner 终止)
       return <CircleSlashIcon className="size-3.5 text-amber-500" />;
-    case "blocked": // error
+    case "blocked": // 出错
       return <CircleXIcon className="size-3.5 text-red-500" />;
-    case "exhausted": // steps exhausted (hit max_turns)
+    case "exhausted": // 步数耗尽(撞 max_turns)
       return <ZapOffIcon className="size-3.5 text-violet-500" />;
-    case "deleted": // soft-deleted by the user
+    case "deleted": // 用户假删除
       return <CircleSlashIcon className="size-3.5 text-muted-foreground" />;
   }
+}
+
+// fmtTokens renders a compact token count (1234 → 1.2k, 2_000_000 → 2M).
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+  return String(n);
 }
 
 const TokenMetrics = React.forwardRef<
@@ -165,7 +202,11 @@ const TokenMetrics = React.forwardRef<
     labels?: "short" | "long";
   }
 >(({ input, cache, output, labels = "short", className, ...props }, ref) => {
-  const names = labels === "short" ? [t("In"), t("Cache"), t("Out")] : [t("input"), t("cache"), t("output")];
+  const { ui } = useUITranslation();
+  const names =
+    labels === "short"
+      ? [ui("screen.c404effc172031"), ui("screen.acffbca9d286c5"), ui("screen.4d5f7e15c8a569")]
+      : ["input", "cache", "output"];
   const values = [input, cache, output];
   return (
     <span
@@ -177,7 +218,7 @@ const TokenMetrics = React.forwardRef<
         <React.Fragment key={names[index]}>
           <span>{names[index]}</span>
           <Badge variant="secondary" className="h-5 px-1.5 font-mono tabular-nums">
-            {formatTokens(value)}
+            {fmtTokens(value)}
           </Badge>
         </React.Fragment>
       ))}
@@ -186,60 +227,71 @@ const TokenMetrics = React.forwardRef<
 });
 TokenMetrics.displayName = "TokenMetrics";
 
-const roleMeta = {
-  mainagent: { label: t("Main Agent"), icon: UserIcon },
-  planner: { label: t("Planner"), icon: BrainIcon },
-  worker: { label: t("Workers"), icon: RadioIcon },
-  system: { label: t("System audit"), icon: HistoryIcon },
-} as const;
+// fmtDuration renders an elapsed milliseconds span compactly (90s → 1m30s).
+function fmtDuration(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h${String(m % 60).padStart(2, "0")}m`;
+}
+
+const roleMeta = (ui: UITranslate) =>
+  ({
+    mainagent: { label: ui("screen.565311dc5e56ac"), icon: UserIcon },
+    planner: { label: ui("screen.acd72a15e06e97"), icon: BrainIcon },
+    worker: { label: "Workers", icon: RadioIcon },
+    system: { label: ui("screen.dd0bee3359fe82"), icon: HistoryIcon },
+  }) as const;
 
 // The main-agent session is the interactive entry point of this tab and has no
 // dedicated backend "sessions" endpoint — it is a fixed UI affordance whose
 // transcript is the main-agent activity stream (worker="mainagent") for the task.
 // A main-agent session is one resettable conversation segment. Segment 0 is the
-// original session; "New session" creates further segments (seq 1,2,…) so the agent
+// original session; "新建会话" creates further segments (seq 1,2,…) so the agent
 // starts on a clean transcript while the task's graph/assets/goal stay shared. Each
 // segment is a switchable UI session; only the current (highest) one is writable.
 const mainSessionId = (seg: number) => `s-main-${seg}`;
 const mainSessionKey = (seg: number) => `main:${seg}`;
-const mainSessionTitle = (seg: number) => t("Main Agent · Session #{n}", { n: seg + 1 });
+const mainSessionTitle = (seg: number, ui: UITranslate) => ui("screen.324bc8c62d2b2d", { v0: seg + 1 });
 const MAIN_ID = mainSessionId(0);
-const MAIN_SESSION: Session = {
+const MAIN_SESSION = (ui: UITranslate): Session => ({
   id: MAIN_ID,
   role: "mainagent",
-  title: mainSessionTitle(0),
+  title: mainSessionTitle(0, ui),
   status: "running",
   live: true,
   last_activity: "",
   seg: 0,
-};
+});
 
 // The planner session is, like the main-agent session, a fixed UI affordance with
 // no dedicated backend "sessions" endpoint — its transcript is every activity step
 // the planner emits (worker === "planner", which also carries the Goal Agent's
 // round-0 decomposition; the planner carries no intent_id since it generates intents).
 const PLANNER_ID = "s-planner";
-const PLANNER_SESSION: Session = {
+const PLANNER_SESSION = (ui: UITranslate): Session => ({
   id: PLANNER_ID,
   role: "planner",
-  title: t("Planner · situational analysis"),
+  title: ui("screen.74f13d6c56db66"),
   status: "running",
   live: true,
   last_activity: "",
-};
+});
 
 // LLM provider switches are task-level audit events rather than agent output. The
 // history endpoint has no "system" filter, so this fixed session is populated by
 // scanning the generic incremental activity endpoint and then tailed by task SSE.
 const SYSTEM_ID = "s-system";
-const SYSTEM_SESSION: Session = {
+const SYSTEM_SESSION = (ui: UITranslate): Session => ({
   id: SYSTEM_ID,
   role: "system",
-  title: t("System events · LLM failover"),
+  title: ui("screen.9e97742c3305a2"),
   status: "done",
   live: false,
   last_activity: "",
-};
+});
 
 // keyForSession maps a UI Session → its stable store key (main:<seg> | plan | intent:<id>).
 function keyForSession(s: Session): string {
@@ -262,9 +314,9 @@ function intentStatus(state: string): SessionStatus {
       return "stopped";
     case "paused":
       return "paused";
-    case "open": // open to claim, distinct from executing
+    case "open": // 待领取，区别于执行中
       return "pending";
-    case "deleted": // soft-deleted by the user
+    case "deleted": // 用户假删除
       return "deleted";
     default: // running
       return "running";
@@ -279,7 +331,7 @@ function intentToSession(n: TaskNode): Session {
   return {
     id: n.id,
     role: "worker",
-    title: label || t("Intent {id}", { id: n.id }),
+    title: label || `Intent ${n.id}`,
     status: state,
     live: !n.inherited && state === "running",
     last_activity: n.ts,
@@ -310,6 +362,8 @@ function SessionItem({
   controlling?: boolean;
   deleted?: boolean;
 }) {
+  const { ui } = useUITranslation();
+
   const icon = deleted ? (
     <Trash2Icon className="size-3.5 text-destructive" />
   ) : s.role === "worker" ? (
@@ -322,7 +376,7 @@ function SessionItem({
     s.role === "worker" &&
     !s.inherited &&
     !deleted &&
-    // pending = open (unclaimed) intent; running and paused ones are also deletable.
+    // pending = 待领(open)意图;连同运行中/已暂停都允许删除。
     (s.status === "running" || s.status === "paused" || s.status === "pending");
   return (
     <div
@@ -344,7 +398,8 @@ function SessionItem({
         )}
         {s.inherited && s.source_task_id && (
           <Badge variant="outline" className="shrink-0">
-            {t("Source #{id}", { id: s.source_task_id })}
+            {ui("screen.3afe69a08aa62f")}
+            {s.source_task_id}
           </Badge>
         )}
         <span
@@ -354,7 +409,7 @@ function SessionItem({
         </span>
         {deleted && (
           <Badge variant="outline" className="shrink-0 border-destructive/40 text-destructive">
-            {t("Deleted")}
+            {ui("screen.077a6d37719a0e")}
           </Badge>
         )}
         {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-amber-500" />}
@@ -366,7 +421,7 @@ function SessionItem({
         {s.live && (
           <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
             <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-            {t("Live")}
+            {ui("screen.c69ec2ffb0db8c")}
           </span>
         )}
       </button>
@@ -378,8 +433,8 @@ function SessionItem({
             size="icon-xs"
             onClick={onCancel}
             disabled={controlling}
-            title={t("Delete this intent (reason required; soft or hard delete)")}
-            aria-label={t("Delete this intent (reason required; soft or hard delete)")}
+            title={ui("screen.dfb1d251c6e197")}
+            aria-label={ui("screen.dfb1d251c6e197")}
             className="text-destructive hover:text-destructive"
           >
             <Trash2Icon />
@@ -397,6 +452,8 @@ function truncateWorkerAssetLabel(value: string, maxChars = 30): string {
 }
 
 function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
+  const { ui } = useUITranslation();
+
   const displayAssets = assets.filter(
     (asset) => asset.type === "root_domain" || asset.type === "subdomain" || asset.type === "ip",
   );
@@ -409,7 +466,10 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <Badge variant="outline" className="max-w-60 shrink-0 font-normal" title={firstRawLabel}>
-          <span className="truncate">{t("Current assets: {label}", { label: firstLabel })}</span>
+          <span className="truncate">
+            {ui("screen.e6deb9ffcb73bc")}
+            {firstLabel}
+          </span>
           {displayAssets.length > 1 && <span className="shrink-0 tabular-nums">+{displayAssets.length - 1}</span>}
         </Badge>
       </TooltipTrigger>
@@ -419,8 +479,8 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
             <div key={`${asset.intent_id}-${asset.asset_id}`} className="min-w-0">
               <div className="break-all font-mono text-xs">{asset.label.trim() || `#${asset.asset_id}`}</div>
               <div className="mt-0.5 text-xs text-muted-foreground">
-                {taskAssetTypeLabel(asset.type)} · {taskAssetSourceLabel(asset.source)}
-                {asset.inherited ? ` · ${t("from source task #{id}", { id: asset.source_task_id ?? "" })}` : ""}
+                {taskAssetTypeLabel(asset.type, ui)} · {taskAssetSourceLabel(asset.source, ui)}
+                {asset.inherited ? ui("screen.d49374e6d050fc", { v0: asset.source_task_id }) : ""}
               </div>
               <div className="mt-0.5 [overflow-wrap:anywhere] text-xs">{asset.source_summary}</div>
             </div>
@@ -431,78 +491,109 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
   );
 }
 
-export function SessionsTab({
-  taskId,
-  taskPaused = false,
-  pendingIntercepts,
-}: {
-  taskId: string;
-  taskPaused?: boolean;
-  pendingIntercepts: InterceptPendingSummary["agents"];
-}) {
+export function SessionsTab({ taskId, requestedSession = "" }: { taskId: string; requestedSession?: string }) {
+  const { ui, liveUI } = useUITranslation();
+
   const approvalFocus = useApprovalFocus({ taskId });
-  const [state, dispatch] = React.useReducer(sessionsTabReducer, MAIN_ID, initSessionsTabState);
-  const { store } = state;
-  const { selectedSessionId, locatedSession, listOpen } = state.nav;
-  const { segs: mainSegs, currentSeg, confirmNew: confirmNewMain, chatRunning: mainChatRunning } = state.main;
-  const {
-    intents,
-    olderIntents,
-    firstHasMore: firstIntentsHasMore,
-    olderHasMore: olderIntentsHasMore,
-    hasLoadedOlderPage: hasLoadedOlderIntentsPage,
-    loadingOlder: loadingOlderIntents,
-    assets: intentAssets,
-  } = state.workers;
-  const { input, attachments } = state.composer;
-  const { message: workerMessage, requestId: workerMessageRequestId } = state.workerChat;
-  const creatingMain = state.requests.createMain.pending;
-  const uploading = state.requests.upload.pending;
-  const sending = state.requests.send.pending;
-  const stopping = state.requests.stop.pending;
-  const workerMessageSending = state.requests.workerSend.pending;
-  const { controllingIntent, cancelIntent, cancelReason, deleteMode } = state.workerControl;
-  const { sseLive, taskTokens, sessionTokens, llmResolutions } = state.taskStatus;
+  const [selectedSessionId, setActiveId] = React.useState(MAIN_ID);
+  const [linkedSession, setLinkedSession] = React.useState<Session>();
+  const hasRequestedSession = React.useRef(false);
+  hasRequestedSession.current = /^(intent:[1-9]\d*|main:\d+|plan)$/.test(requestedSession);
+  React.useEffect(() => {
+    let session: Session | undefined;
+    if (/^intent:[1-9]\d*$/.test(requestedSession)) {
+      const id = requestedSession.slice(7);
+      session = {
+        id,
+        intent_id: id,
+        role: "worker",
+        title: `Worker #${id}`,
+        status: "done",
+        live: false,
+        last_activity: "",
+      };
+    } else if (/^main:\d+$/.test(requestedSession)) {
+      const seg = Number(requestedSession.slice(5));
+      session = { ...MAIN_SESSION(liveUI), id: mainSessionId(seg), seg, title: mainSessionTitle(seg, liveUI) };
+    } else if (requestedSession === "plan") session = PLANNER_SESSION(liveUI);
+    setLinkedSession(session);
+    if (session) setActiveId(session.id);
+  }, [requestedSession, liveUI]);
   const focusSession = React.useMemo<Session | undefined>(() => {
     const source = approvalFocus.state?.source;
     if (!source) return undefined;
     if (source.session.startsWith("main:")) {
       const seg = Number(source.session.slice(5));
-      return { ...MAIN_SESSION, id: mainSessionId(seg), seg, title: mainSessionTitle(seg), live: false };
+      return { ...MAIN_SESSION(ui), id: mainSessionId(seg), seg, title: mainSessionTitle(seg, ui), live: false };
     }
-    if (source.session === "plan") return { ...PLANNER_SESSION, live: false };
+    if (source.session === "plan") return { ...PLANNER_SESSION(ui), live: false };
     if (source.session.startsWith("intent:")) {
       const id = source.session.slice(7);
       return {
         id,
         role: "worker",
         intent_id: id,
-        title: t("Worker #{id}", { id }),
+        title: `Worker #${id}`,
         status: "done",
         live: false,
         last_activity: source.items[0]?.ts ?? "",
       };
     }
     return undefined;
-  }, [approvalFocus.state?.source]);
+  }, [approvalFocus.state?.source, ui]);
   // Keep a located archived/older session selectable after leaving focus mode.
+  const [locatedSession, setLocatedSession] = React.useState<{ taskId: string; session: Session }>();
   React.useEffect(() => {
-    if (focusSession) dispatch({ type: "navChanged", patch: { locatedSession: { taskId, session: focusSession } } });
+    if (focusSession) setLocatedSession({ taskId, session: focusSession });
   }, [taskId, focusSession]);
   const retainedSession = locatedSession?.taskId === taskId ? locatedSession.session : undefined;
   const activeId = focusSession?.id ?? selectedSessionId;
+  // Main-agent conversation segments (newest-first); currentSeg is the writable one.
+  const [mainSegs, setMainSegs] = React.useState<{ seq: number; created_at: string }[]>([{ seq: 0, created_at: "" }]);
+  const [currentSeg, setCurrentSeg] = React.useState(0);
+  const [creatingMain, setCreatingMain] = React.useState(false);
+  const [confirmNewMain, setConfirmNewMain] = React.useState(false);
+  // 手机端（<lg）会话列表默认折叠：屏幕高度本就紧张，列表若固定占掉 10~15rem，
+  // 下方的会话记录会被挤到只剩标题与输入框。折叠后记录区拿到几乎全部高度，
+  // 点标题栏可展开选会话，选完自动收起。桌面端不受影响（lg 起始终展开）。
+  const [listOpen, setListOpen] = React.useState(false);
+  // Per-session lazily-loaded caches, keyed by session_key (main | plan | intent:<id>).
+  const [store, setStore] = React.useState<SessionStore>({});
+  // Worker sessions derived from exploration intents (paged past the old 300 cap).
+  const [intents, setIntents] = React.useState<TaskNode[]>([]);
+  const [intentAssets, setIntentAssets] = React.useState<IntentAsset[]>([]);
+  const [olderIntents, setOlderIntents] = React.useState<TaskNode[]>([]);
+  const [firstIntentsHasMore, setFirstIntentsHasMore] = React.useState(false);
+  const [olderIntentsHasMore, setOlderIntentsHasMore] = React.useState(false);
+  const [hasLoadedOlderIntentsPage, setHasLoadedOlderIntentsPage] = React.useState(false);
+  const [loadingOlderIntents, setLoadingOlderIntents] = React.useState(false);
+  const [input, setInput] = React.useState("");
+  const [sending, setSending] = React.useState(false);
+  const [stopping, setStopping] = React.useState(false);
+  const [mainChatRunning, setMainChatRunning] = React.useState<boolean | null>(null);
+  const [controllingIntent, setControllingIntent] = React.useState<string | null>(null);
+  const [cancelIntent, setCancelIntent] = React.useState<Session | null>(null);
+  const [cancelReason, setCancelReason] = React.useState("");
+  // 删除模式:soft=假删除(默认,置 deleted + 记原因,保留数据)| hard=真删除(级联移除独占子孙)。
+  const [deleteMode, setDeleteMode] = React.useState<"soft" | "hard">("soft");
+  const [workerMessage, setWorkerMessage] = React.useState("");
+  const [workerMessageRequestId, setWorkerMessageRequestId] = React.useState("");
+  const [workerMessageSending, setWorkerMessageSending] = React.useState(false);
+  // 方式1 文件上传:选好的附件(已落到任务工作目录 uploads/),随下条消息一起发。
+  const [attachments, setAttachments] = React.useState<ChatAttachment[]>([]);
+  const [uploading, setUploading] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   async function pickFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
-    dispatch({ type: "request/started", key: "upload" });
+    setUploading(true);
     try {
       const r = await api.chatUpload("task", taskId, Array.from(files));
-      dispatch({ type: "attachmentsUploaded", attachments: r.attachments });
+      setAttachments((prev) => [...prev, ...r.attachments]);
     } catch (e) {
-      toast.error(t("Upload failed: {error}", { error: (e as Error).message }));
+      toast.error(ui("screen.a6794c150f204c", { v0: (e as Error).message }));
     } finally {
-      dispatch({ type: "request/finished", key: "upload" });
+      setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
@@ -512,79 +603,85 @@ export function SessionsTab({
   // clean context. The old segment stays as read-only history you can switch back to.
   async function createMainSession() {
     if (creatingMain) return;
-    dispatch({ type: "request/started", key: "createMain" });
+    setCreatingMain(true);
     try {
       const r = await api.newMainSession(taskId);
-      // Also seeds an empty, loaded state so the new (empty) session renders immediately.
-      dispatch({
-        type: "mainSessionCreated",
-        segment: { seq: r.seq, created_at: r.created_at },
-        current: r.current ?? r.seq,
-        key: mainSessionKey(r.seq),
-        id: mainSessionId(r.seq),
-      });
+      setMainSegs((prev) => [{ seq: r.seq, created_at: r.created_at }, ...prev.filter((m) => m.seq !== r.seq)]);
+      setCurrentSeg(r.current ?? r.seq);
+      // Seed an empty, loaded state so the new (empty) session renders immediately.
+      setStore((prev) => ({ ...prev, [mainSessionKey(r.seq)]: { ...emptyState(), loaded: true } }));
+      setActiveId(mainSessionId(r.seq));
+      setListOpen(false);
+      setInput("");
     } catch (e) {
-      toast.error(t("Failed to create session: {error}", { error: (e as Error).message }));
+      toast.error(ui("screen.8ed5bb2664dbf4", { v0: (e as Error).message }));
     } finally {
-      dispatch({ type: "mainSessionCreateFinished" });
+      setCreatingMain(false);
+      setConfirmNewMain(false);
     }
   }
 
   const patchIntentState = React.useCallback((intentId: string, state?: string) => {
-    dispatch({ type: "intentStatePatched", intentId, state });
+    const patch = (rows: TaskNode[]) =>
+      state
+        ? rows.map((row) => (row.id === intentId ? { ...row, state } : row))
+        : rows.filter((row) => row.id !== intentId);
+    setIntents(patch);
+    setOlderIntents(patch);
   }, []);
 
   const controlWorker = React.useCallback(
     async (session: Session, action: "pause" | "resume" | "cancel", reason?: string, mode?: "soft" | "hard") => {
       if (!session.intent_id || session.inherited || controllingIntent) return;
       if (action === "cancel" && !reason?.trim()) {
-        toast.error(t("Please provide a deletion reason"));
+        toast.error(liveUI("screen.092125135c2490"));
         return;
       }
-      dispatch({ type: "workerControlChanged", patch: { controllingIntent: session.intent_id } });
+      setControllingIntent(session.intent_id);
       try {
         const res = await api.controlIntent(taskId, session.intent_id, action, reason, mode);
         if (action === "pause") {
           patchIntentState(session.intent_id, "paused");
-          toast.success(t("Worker #{id} paused", { id: session.intent_id }));
+          toast.success(liveUI("screen.dd6690d21ea199", { v0: session.intent_id }));
         } else if (action === "resume") {
           patchIntentState(session.intent_id, "open");
-          toast.success(t("Worker #{id} resumed, waiting to be re-claimed", { id: session.intent_id }));
+          toast.success(liveUI("screen.a020032fd42e00", { v0: session.intent_id }));
         } else if (mode === "hard") {
-          // Hard delete: the intent and its exclusive downstream are physically removed; drop the row from the list.
+          // 真删除:意图及独占下游已物理移除,从列表剔除该行。
           patchIntentState(session.intent_id);
           const d = res.deleted;
-          toast.success(
-            d
-              ? t(
-                  "Worker #{id} and its exclusive downstream were permanently deleted (including {intents} intents / {facts} facts / {findings} findings)",
-                  { id: session.intent_id, intents: d.intents, facts: d.facts, findings: d.findings },
-                )
-              : t("Worker #{id} and its exclusive downstream were permanently deleted", { id: session.intent_id }),
-          );
-          dispatch({ type: "workerControlChanged", patch: { cancelReason: "" } });
+          const extra = d ? liveUI("screen.1b86b7da3e8f8e", { v0: d.intents, v1: d.facts, v2: d.findings }) : "";
+          toast.success(liveUI("screen.3c65505beff798", { v0: session.intent_id, v1: extra }));
+          setCancelReason("");
         } else {
-          // Soft delete: the intent is set to deleted with the reason recorded; nodes and output are kept.
+          // 假删除:意图置 deleted、记录删除原因,保留节点与产出。
           patchIntentState(session.intent_id, "deleted");
-          toast.success(
-            t("Worker #{id} deleted (reason recorded; the planner will re-plan accordingly)", {
-              id: session.intent_id,
-            }),
-          );
-          dispatch({ type: "workerControlChanged", patch: { cancelReason: "" } });
+          toast.success(liveUI("screen.89ed55eed69247", { v0: session.intent_id }));
+          setCancelReason("");
         }
       } catch (error) {
-        toast.error(t("Worker operation failed: {error}", { error: (error as Error).message }));
+        toast.error(liveUI("screen.b60cc8d1639ea6", { v0: (error as Error).message }));
       } finally {
-        dispatch({ type: "workerControlFinished" });
+        setControllingIntent(null);
+        setCancelIntent(null);
       }
     },
-    [controllingIntent, patchIntentState, taskId],
+    [controllingIntent, patchIntentState, taskId, liveUI],
   );
+
+  // SSE connection state — surfaced so a dropped realtime link is visible, never
+  // silently shown as "no messages".
+  const [sseLive, setSseLive] = React.useState(false);
+  // Whole-task token total (all agents), polled from the backend aggregate.
+  const [taskTokens, setTaskTokens] = React.useState<TokenTotal | null>(null);
+  const [sessionTokens, setSessionTokens] = React.useState<Record<string, SessionTokenUsage>>({});
+  const [llmResolutions, setLLMResolutions] = React.useState<TaskLLMResolutions | null>(null);
+  // Pending intercept requests for this task — used to show warning icons on sessions.
+  const [pendingIntercepts, setPendingIntercepts] = React.useState<InterceptApprovalRow[]>([]);
 
   // Refs backing SSE/loading without re-render churn.
   const snapshotRef = React.useRef(0); // task-level snapshot cursor → SSE since=
-  const esRef = React.useRef<ReturnType<typeof openSSE> | null>(null);
+  const esRef = React.useRef<EventSource | null>(null);
   const activeKeyRef = React.useRef(mainSessionKey(0)); // current session key (for SSE dispatch/unread)
   const atBottomRef = React.useRef(true); // transcript pinned to bottom?
   const llmToastSeqRef = React.useRef<Set<number>>(new Set());
@@ -599,6 +696,11 @@ export function SessionsTab({
   // former also opens the SSE, so it must not be pre-empted).
   const loadingKeysRef = React.useRef<Set<string>>(new Set());
 
+  // ── store helpers ──────────────────────────────────────────────────────────────
+  const patchStore = React.useCallback((key: string, fn: (s: SessionState) => SessionState) => {
+    setStore((prev) => ({ ...prev, [key]: fn(prev[key] ?? emptyState()) }));
+  }, []);
+
   // Load a session's LATEST page (before=0) on first open. Keyed + request-token
   // guarded so a switch away can't corrupt the view.
   const loadSession = React.useCallback(
@@ -608,7 +710,7 @@ export function SessionsTab({
       loadingKeysRef.current.add(key);
       const token = (reqTokenRef.current[key] ?? 0) + 1;
       reqTokenRef.current[key] = token;
-      dispatch({ type: "sessionLoadStarted", key });
+      patchStore(key, (s) => ({ ...s, loading: true, error: undefined }));
 
       if (key === "system") {
         void (async () => {
@@ -626,11 +728,28 @@ export function SessionsTab({
             if (page.items.length < SYSTEM_SCAN_PAGE || page.cursor <= since) break;
             since = page.cursor;
           }
-          dispatch({ type: "systemHistoryLoaded", key, items: systemItems });
+          patchStore(key, (s) => {
+            const items = mergeBySeq(systemItems, s.items);
+            return {
+              ...s,
+              items,
+              loaded: true,
+              loading: false,
+              hasMore: false,
+              earliestSeq: items.length ? items[0].seq : 0,
+              unread: 0,
+              lastTs: items.length ? items[items.length - 1].ts : s.lastTs,
+              error: undefined,
+            };
+          });
         })()
           .catch((error) => {
             if (reqTokenRef.current[key] !== token) return;
-            dispatch({ type: "sessionLoadFailed", key, error: (error as Error).message || t("Failed to load") });
+            patchStore(key, (s) => ({
+              ...s,
+              loading: false,
+              error: (error as Error).message || liveUI("screen.d1d044826a45ef"),
+            }));
           })
           .finally(() => loadingKeysRef.current.delete(key));
         return;
@@ -641,15 +760,31 @@ export function SessionsTab({
         .then((r) => {
           if (reqTokenRef.current[key] !== token) return; // superseded
           if (r.snapshotCursor > snapshotRef.current) snapshotRef.current = r.snapshotCursor;
-          dispatch({ type: "sessionLatestLoaded", key, items: r.items, hasMore: r.hasMore }); // keeps live frames arrived meanwhile
+          patchStore(key, (s) => {
+            const items = mergeBySeq(r.items, s.items); // keep any live frames arrived meanwhile
+            return {
+              ...s,
+              items,
+              loaded: true,
+              loading: false,
+              hasMore: r.hasMore,
+              earliestSeq: items.length ? items[0].seq : 0,
+              unread: 0,
+              error: undefined,
+            };
+          });
         })
         .catch((e) => {
           if (reqTokenRef.current[key] !== token) return;
-          dispatch({ type: "sessionLoadFailed", key, error: (e as Error).message || t("Failed to load") });
+          patchStore(key, (s) => ({
+            ...s,
+            loading: false,
+            error: (e as Error).message || liveUI("screen.d1d044826a45ef"),
+          }));
         })
         .finally(() => loadingKeysRef.current.delete(key));
     },
-    [taskId],
+    [taskId, patchStore, liveUI],
   );
 
   // Load one older page (scroll-up) for a session, preserving scroll position.
@@ -660,21 +795,30 @@ export function SessionsTab({
       const vp = viewport();
       const prevH = vp?.scrollHeight ?? 0;
       const prevTop = vp?.scrollTop ?? 0;
-      dispatch({ type: "sessionOlderLoadStarted", key });
+      patchStore(key, (s) => ({ ...s, loadingMore: true }));
       api
         .activityHistory(taskId, key, st.earliestSeq, PAGE)
         .then((r) => {
-          dispatch({ type: "sessionOlderLoaded", key, items: r.items, hasMore: r.hasMore });
+          patchStore(key, (s) => {
+            const items = mergeBySeq(r.items, s.items);
+            return {
+              ...s,
+              items,
+              loadingMore: false,
+              hasMore: r.hasMore,
+              earliestSeq: items.length ? items[0].seq : s.earliestSeq,
+            };
+          });
           requestAnimationFrame(() => {
             const v = viewport();
             if (v) v.scrollTop = prevTop + (v.scrollHeight - prevH);
           });
         })
         .catch(() => {
-          dispatch({ type: "sessionOlderLoadFailed", key });
+          patchStore(key, (s) => ({ ...s, loadingMore: false }));
         });
     },
-    [taskId, store],
+    [taskId, store, patchStore],
   );
 
   // ── task token total (whole task, all agents) ───────────────────────────────────
@@ -685,29 +829,29 @@ export function SessionsTab({
         .tokenStats(taskId)
         .then((r) => {
           if (!alive) return;
-          dispatch({ type: "tokenStatsLoaded", total: r.total, sessions: r.sessions });
+          setTaskTokens(r.total);
+          setSessionTokens(Object.fromEntries(r.sessions.map((item) => [item.session, item])));
         })
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.
         });
     void load();
-    const stopPolling = setVisibleInterval(load, 5000);
+    const t = setInterval(load, 5000);
     return () => {
       alive = false;
-      stopPolling();
+      clearInterval(t);
     };
   }, [taskId]);
 
   React.useEffect(() => {
     let alive = true;
-    dispatch({ type: "mainChanged", patch: { chatRunning: null } });
+    setMainChatRunning(null);
     const load = () => {
       const request = ++chatStatusRequestRef.current;
       return api
         .chatStatus(taskId)
         .then(({ running }) => {
-          if (alive && chatStatusRequestRef.current === request)
-            dispatch({ type: "mainChanged", patch: { chatRunning: running } });
+          if (alive && chatStatusRequestRef.current === request) setMainChatRunning(running);
         })
         .catch(() => {
           // Keep the last authoritative value. Before the first success, recent
@@ -715,10 +859,10 @@ export function SessionsTab({
         });
     };
     void load();
-    const stopPolling = setVisibleInterval(load, 2000);
+    const timer = setInterval(load, 2000);
     return () => {
       alive = false;
-      stopPolling();
+      clearInterval(timer);
     };
   }, [taskId]);
 
@@ -728,22 +872,42 @@ export function SessionsTab({
       api
         .taskLLMResolution(taskId)
         .then((value) => {
-          if (alive) dispatch({ type: "taskStatusChanged", patch: { llmResolutions: value } });
+          if (alive) setLLMResolutions(value);
         })
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.
         });
     void load();
-    const stopPolling = setVisibleInterval(load, 10_000);
+    const timer = setInterval(load, 10_000);
     return () => {
       alive = false;
-      stopPolling();
+      clearInterval(timer);
+    };
+  }, [taskId]);
+
+  React.useEffect(() => {
+    let alive = true;
+    const load = () =>
+      api
+        .interceptTask(taskId)
+        .then((rows) => {
+          if (alive) setPendingIntercepts(rows.filter((r) => r.status === "pending"));
+        })
+        .catch(() => {
+          // Polling is best-effort; the next interval retries automatically.
+        });
+    void load();
+    const t = setInterval(load, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
     };
   }, [taskId]);
 
   // Re-render on a timer so "streaming" liveness recomputes as activity goes stale.
+  const [, setTick] = React.useState(0);
   React.useEffect(() => {
-    const id = setInterval(() => dispatch({ type: "ticked" }), 1500);
+    const id = setInterval(() => setTick((t) => t + 1), 1500);
     return () => clearInterval(id);
   }, []);
 
@@ -754,7 +918,20 @@ export function SessionsTab({
   // by session_key. EventSource auto-reconnects and (via our `id:` lines → Last-Event-
   // ID) resumes from the DB, so a dropped realtime link self-heals; seq-merge dedups.
   React.useEffect(() => {
-    dispatch({ type: "taskChanged", mainId: MAIN_ID }); // a stale worker id from the previous task must not leak in
+    setStore({});
+    setIntents([]);
+    setIntentAssets([]);
+    setOlderIntents([]);
+    setFirstIntentsHasMore(false);
+    setOlderIntentsHasMore(false);
+    setHasLoadedOlderIntentsPage(false);
+    setTaskTokens(null);
+    setSessionTokens({});
+    setLLMResolutions(null);
+    setSseLive(false);
+    if (!hasRequestedSession.current) setActiveId(MAIN_ID); // preserve an explicit session deep link
+    setMainSegs([{ seq: 0, created_at: "" }]);
+    setCurrentSeg(0);
     snapshotRef.current = 0;
     llmToastSeqRef.current = new Set();
     reqTokenRef.current = {};
@@ -785,15 +962,12 @@ export function SessionsTab({
           }
           buckets[mainSessionKey(0)] ??= { ...emptyState(), loaded: true };
           buckets.system ??= { ...emptyState(), loaded: true };
-          dispatch({ type: "storeReplaced", store: buckets });
+          setStore(buckets);
         })
         .catch(() =>
-          dispatch({
-            type: "storeReplaced",
-            store: {
-              [mainSessionKey(0)]: { ...emptyState(), loaded: true },
-              system: { ...emptyState(), loaded: true },
-            },
+          setStore({
+            [mainSessionKey(0)]: { ...emptyState(), loaded: true },
+            system: { ...emptyState(), loaded: true },
           }),
         );
       return () => {
@@ -812,29 +986,37 @@ export function SessionsTab({
       .then((ms) => {
         if (!alive || reqTokenRef.current.mainboot !== token) throw new Error("superseded");
         const segs = ms.sessions.length ? ms.sessions : [{ seq: 0, created_at: "" }];
+        setMainSegs(segs);
+        setCurrentSeg(ms.current);
         bootKey = mainSessionKey(ms.current);
         if (bootKey !== mainSessionKey(0)) loadingKeysRef.current.delete(mainSessionKey(0));
         loadingKeysRef.current.add(bootKey);
-        dispatch({
-          type: "mainSegmentsResolved",
-          segs,
-          current: ms.current,
-          key: bootKey,
-          id: mainSessionId(ms.current),
-        });
+        if (!hasRequestedSession.current) setActiveId(mainSessionId(ms.current));
+        patchStore(bootKey, (s) => ({ ...s, loading: true }));
         return api.activityHistory(taskId, bootKey, 0, PAGE);
       })
       .then((r) => {
         if (!alive || reqTokenRef.current.mainboot !== token) return;
         snapshotRef.current = r.snapshotCursor;
-        dispatch({ type: "mainBootHistoryLoaded", key: bootKey, items: r.items, hasMore: r.hasMore });
+        patchStore(bootKey, (s) => {
+          const items = mergeBySeq(r.items, s.items);
+          return {
+            ...s,
+            items,
+            loaded: true,
+            loading: false,
+            hasMore: r.hasMore,
+            earliestSeq: items.length ? items[0].seq : 0,
+            unread: 0,
+          };
+        });
         // Open the single task SSE from the snapshot cursor.
         const es = openSSE(
           `/api/exploration/activity/stream?task=${encodeURIComponent(taskId)}&since=${snapshotRef.current}`,
         );
         esRef.current = es;
-        es.onopen = () => dispatch({ type: "taskStatusChanged", patch: { sseLive: true } });
-        es.onerror = () => dispatch({ type: "taskStatusChanged", patch: { sseLive: false } }); // EventSource auto-reconnects; DB compensates the gap
+        es.onopen = () => setSseLive(true);
+        es.onerror = () => setSseLive(false); // EventSource auto-reconnects; DB compensates the gap
         es.onmessage = (e) => {
           let a: Activity;
           try {
@@ -855,30 +1037,52 @@ export function SessionsTab({
             void api
               .taskLLMResolution(taskId)
               .then((value) => {
-                if (alive) dispatch({ type: "taskStatusChanged", patch: { llmResolutions: value } });
+                if (alive) setLLMResolutions(value);
               })
               .catch(() => {
                 // The periodic resolver poll will retry if this event-triggered refresh fails.
               });
           }
           const k = sessionKeyOf(a);
-          // Merged into the session cache by the reducer (loaded/loading/active sessions get
-          // the frame; cold ones keep only an accounting tail). The active key and the
-          // pinned-to-bottom flag are read here, when the frame arrives.
-          dispatch({
-            type: "activityReceived",
-            key: k,
-            activity: a,
-            activeKey: activeKeyRef.current,
-            atBottom: atBottomRef.current,
-            maxKeep: MAX_KEEP,
+          setStore((prev) => {
+            const cur = prev[k] ?? emptyState();
+            const activeK = activeKeyRef.current;
+            // Merge into sessions that are loaded, actively loading, or the current
+            // view (so returning is instant + a frame that lands mid-load isn't lost).
+            // A cold, inactive session also keeps a tiny accounting tail so the
+            // sidebar can add the latest unfinished usage without loading history.
+            if (!cur.loaded && !cur.loading && k !== activeK) {
+              const accountingItems =
+                a.kind === "usage" || a.kind === "result" ? mergeBySeq(cur.items, [a]).slice(-4) : cur.items;
+              return {
+                ...prev,
+                [k]: { ...cur, items: accountingItems, lastTs: a.ts, unread: cur.unread + 1 },
+              };
+            }
+            let items = mergeBySeq(cur.items, [a]);
+            // Memory bound: trim oldest when over cap (older re-fetched on scroll-up),
+            // but never while the user is reading this session's history (scrolled up).
+            let hasMore = cur.hasMore;
+            let earliestSeq = cur.earliestSeq;
+            const trimmable = k !== activeK || atBottomRef.current;
+            if (trimmable && items.length > MAX_KEEP) {
+              items = items.slice(items.length - MAX_KEEP);
+              hasMore = true;
+              earliestSeq = items[0].seq;
+            }
+            const unread = k === activeK ? 0 : cur.unread + 1;
+            return { ...prev, [k]: { ...cur, items, lastTs: a.ts, unread, hasMore, earliestSeq } };
           });
         };
       })
       .catch((err) => {
         if (!alive || reqTokenRef.current.mainboot !== token) return;
         if ((err as Error).message === "superseded") return;
-        dispatch({ type: "sessionLoadFailed", key: bootKey, error: (err as Error).message || t("Failed to load") });
+        patchStore(bootKey, (s) => ({
+          ...s,
+          loading: false,
+          error: (err as Error).message || liveUI("screen.d1d044826a45ef"),
+        }));
       })
       .finally(() => loadingKeysRef.current.delete(bootKey));
 
@@ -887,7 +1091,7 @@ export function SessionsTab({
       esRef.current?.close();
       esRef.current = null;
     };
-  }, [taskId]);
+  }, [taskId, patchStore, liveUI]);
 
   React.useEffect(() => {
     let active = true;
@@ -895,16 +1099,16 @@ export function SessionsTab({
       api
         .taskIntentAssets(taskId)
         .then((assets) => {
-          if (active) dispatch({ type: "workersChanged", patch: { assets } });
+          if (active) setIntentAssets(assets);
         })
         .catch(() => {
           // The next poll retries; Worker controls and transcripts remain available.
         });
     void load();
-    const stopPolling = setVisibleInterval(load, 5000);
+    const timer = setInterval(load, 5000);
     return () => {
       active = false;
-      stopPolling();
+      clearInterval(timer);
     };
   }, [taskId]);
 
@@ -912,7 +1116,10 @@ export function SessionsTab({
   React.useEffect(() => {
     let active = true;
     firstIntentsRef.current = [];
-    dispatch({ type: "intentsReset" });
+    setIntents([]);
+    setOlderIntents([]);
+    setFirstIntentsHasMore(false);
+    setOlderIntentsHasMore(false);
     const load = () =>
       api
         .intentsPage(taskId, 0, 300)
@@ -923,18 +1130,25 @@ export function SessionsTab({
           const displaced = r.hasMore
             ? firstIntentsRef.current.filter((item) => !freshIds.has(item.id) && Number(item.id) < oldestFreshId)
             : [];
-          // Displaced items are merged into the older list by the reducer.
+          if (displaced.length > 0) {
+            setOlderIntents((previous) => {
+              const byId = new Map(previous.map((item) => [item.id, item]));
+              for (const item of displaced) byId.set(item.id, item);
+              return [...byId.values()];
+            });
+          }
           firstIntentsRef.current = r.items;
-          dispatch({ type: "firstIntentsLoaded", items: r.items, hasMore: r.hasMore, displaced });
+          setIntents(r.items);
+          setFirstIntentsHasMore(r.hasMore);
         })
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.
         });
     void load();
-    const stopPolling = setVisibleInterval(load, 5000);
+    const t = setInterval(load, 5000);
     return () => {
       active = false;
-      stopPolling();
+      clearInterval(t);
     };
   }, [taskId]);
 
@@ -943,16 +1157,21 @@ export function SessionsTab({
     const all = [...intents, ...olderIntents];
     const minId = all.reduce((m, n) => Math.min(m, Number(n.id)), Infinity);
     if (!Number.isFinite(minId)) return;
-    dispatch({ type: "workersChanged", patch: { loadingOlder: true } });
+    setLoadingOlderIntents(true);
     api
       .intentsPage(taskId, minId, 300)
       .then((r) => {
-        dispatch({ type: "olderIntentsLoaded", items: r.items, hasMore: r.hasMore, knownIntents: intents });
+        setOlderIntents((prev) => {
+          const seen = new Set([...intents, ...prev].map((n) => n.id));
+          return [...prev, ...r.items.filter((n) => !seen.has(n.id))];
+        });
+        setOlderIntentsHasMore(r.hasMore);
+        setHasLoadedOlderIntentsPage(true);
       })
       .catch(() => {
         // A later manual retry can fetch this page again.
       })
-      .finally(() => dispatch({ type: "workersChanged", patch: { loadingOlder: false } }));
+      .finally(() => setLoadingOlderIntents(false));
   }, [taskId, intents, olderIntents, loadingOlderIntents]);
 
   // Combined, de-duplicated worker list (newest first page + older loaded pages).
@@ -981,9 +1200,9 @@ export function SessionsTab({
   const sessionMeta = React.useMemo(() => {
     const map = new Map<string, { title: string; json: unknown; deleted: boolean; deleteReason: string }>();
     for (const node of allIntents) {
-      let title = t("Intent {id}", { id: node.id });
+      let title = `Intent ${node.id}`;
       let parsedPayload: unknown = node.payload;
-      // Soft delete: the intent's state='deleted'; the deletion reason lives on the separate delete_reason field.
+      // 假删除:意图 state='deleted',删除原因在独立字段 delete_reason 上。
       const deleted = node.state === "deleted";
       const deleteReason = node.delete_reason ?? "";
       if (node.payload) {
@@ -1062,21 +1281,26 @@ export function SessionsTab({
       mainSegs.map((m) => ({
         id: mainSessionId(m.seq),
         role: "mainagent",
-        title: mainSessionTitle(m.seq),
+        title: mainSessionTitle(m.seq, ui),
         status: "running",
         live: m.seq === liveMainSeg,
         last_activity: m.created_at,
         seg: m.seq,
       })),
-    [mainSegs, liveMainSeg],
+    [mainSegs, liveMainSeg, ui],
   );
 
   const sessions = React.useMemo(() => {
-    const items = [...mainSessions, { ...PLANNER_SESSION, live: plannerLive }, ...workerSessions, SYSTEM_SESSION];
-    const located = focusSession ?? retainedSession;
+    const items = [
+      ...mainSessions,
+      { ...PLANNER_SESSION(ui), live: plannerLive },
+      ...workerSessions,
+      SYSTEM_SESSION(ui),
+    ];
+    const located = focusSession ?? retainedSession ?? linkedSession;
     if (located && !items.some((s) => s.id === located.id)) items.push(located);
     return items;
-  }, [mainSessions, workerSessions, plannerLive, focusSession, retainedSession]);
+  }, [mainSessions, workerSessions, plannerLive, focusSession, retainedSession, linkedSession, ui]);
 
   const grouped = {
     mainagent: sessions.filter((s) => s.role === "mainagent"),
@@ -1085,7 +1309,7 @@ export function SessionsTab({
     system: sessions.filter((s) => s.role === "system"),
   };
 
-  const active = sessions.find((s) => s.id === activeId) ?? MAIN_SESSION;
+  const active = sessions.find((s) => s.id === activeId) ?? MAIN_SESSION(ui);
   const side = useSideQuestions(
     active.role === "mainagent"
       ? `/api/tasks/${taskId}/chat`
@@ -1107,8 +1331,8 @@ export function SessionsTab({
   const activeSettled =
     !!activeLast && (activeLast.kind === "result" || (activeLast.kind === "text" && activeLast.is_error));
   const mainBusy = isMain && (sending || (!activeSettled && (mainChatRunning ?? recentLive(activeKey))));
-  // In the collapsed state (mobile) the title bar replaces the whole list: it shows the current session name + the total unread of other sessions,
-  // otherwise once collapsed you neither know which session you are viewing nor see new messages elsewhere.
+  // 折叠态（手机端）标题栏要替代整张列表：显示当前会话名 + 其它会话的未读合计，
+  // 否则收起后既不知道自己在看哪个会话，也看不到别处有新消息。
   const activeDisplayTitle = (active.role === "worker" ? sessionMeta.get(active.id)?.title : "") || active.title;
   const hiddenUnread = React.useMemo(
     () => Object.entries(store).reduce((sum, [key, s]) => (key === activeKey ? sum : sum + s.unread), 0),
@@ -1124,7 +1348,7 @@ export function SessionsTab({
     if (!st || (!st.loaded && !st.loading)) {
       loadSession(activeKey);
     } else if (st.unread) {
-      dispatch({ type: "sessionRead", key: activeKey });
+      patchStore(activeKey, (s) => ({ ...s, unread: 0 }));
     }
   }, [activeKey]);
 
@@ -1136,9 +1360,12 @@ export function SessionsTab({
   const mergeFocusPage = React.useCallback(
     (page: { items: Activity[]; hasMore: boolean }) => {
       if (!focusKey) return;
-      dispatch({ type: "focusPageMerged", key: focusKey, items: page.items, hasMore: page.hasMore });
+      patchStore(focusKey, (s) => {
+        const items = mergeBySeq(page.items, s.items);
+        return { ...s, items, hasMore: page.hasMore, earliestSeq: items[0]?.seq ?? s.earliestSeq };
+      });
     },
-    [focusKey],
+    [focusKey, patchStore],
   );
   const focusHistory = useApprovalHistory(
     approvalFocus.state?.source,
@@ -1240,9 +1467,6 @@ export function SessionsTab({
 
   // Run duration = span from this session's first step to its last (for a live
   // session, "now" so it ticks up — the 1.5s setTick above re-renders it).
-  // While the TASK is paused nothing time-derived may advance (#84): sessions
-  // keep state='running' in the store during a pause, so live alone would keep
-  // ticking and misrepresent the frozen budget. Freeze at the last step instead.
   const runDuration = React.useMemo(() => {
     let min = Infinity,
       max = 0;
@@ -1253,9 +1477,9 @@ export function SessionsTab({
       if (t > max) max = t;
     }
     if (!Number.isFinite(min) || max === 0) return null;
-    const end = active.live && !taskPaused ? Date.now() : max;
+    const end = active.live ? Date.now() : max;
     return Math.max(0, end - min);
-  }, [activity, active.live, taskPaused]);
+  }, [activity, active.live]);
 
   // ---- transcript auto-scroll (open → bottom; stick to bottom unless scrolled up) ----
   const contentRef = React.useRef<HTMLDivElement | null>(null);
@@ -1314,62 +1538,67 @@ export function SessionsTab({
 
   function stop() {
     if (stopping) return;
-    dispatch({ type: "request/started", key: "stop" });
-    void api.stopChat(taskId).finally(() => dispatch({ type: "request/finished", key: "stop" }));
+    setStopping(true);
+    void api.stopChat(taskId).finally(() => setStopping(false));
   }
 
   function send() {
     const text = input.trim();
     const atts = attachments;
-    if (side.handleCommand(text, () => dispatch({ type: "inputChanged", input: "" }))) return;
+    if (side.handleCommand(text, () => setInput(""))) return;
     if ((!text && atts.length === 0) || sending || mainBusy) return;
     // No optimistic echo: the backend persists+broadcasts the human turn before it
     // returns, so it streams back over SSE (worker="mainagent") with its real DB
     // seq — the transcript renders it from server data like every other step. Clear
     // the composer eagerly for responsiveness; restore it if the send fails.
-    dispatch({ type: "messageSendStarted" });
+    setInput("");
+    setAttachments([]);
+    setSending(true);
     chatStatusRequestRef.current++;
     api
       .chat(text, taskId, atts.length > 0 ? atts : undefined, active.seg ?? 0)
       .then(({ mode }) => {
         chatStatusRequestRef.current++;
-        dispatch({ type: "mainChanged", patch: { chatRunning: mode === "llm" } });
+        setMainChatRunning(mode === "llm");
       })
       .catch((e) => {
-        dispatch({ type: "messageSendFailed", input: text, attachments: atts }); // restore so the user doesn't lose their text / attachments
-        toast.error(t("Send failed: {error}", { error: (e as Error).message || t("please retry later") }));
+        setInput(text); // restore so the user doesn't lose their text / attachments
+        setAttachments(atts);
+        toast.error(ui("screen.21e2615f9d508d", { v0: (e as Error).message || ui("screen.9ba4b48c2d1830") }));
       })
-      .finally(() => dispatch({ type: "request/finished", key: "send" }));
+      .finally(() => setSending(false));
   }
 
   function sendWorkerChat() {
     const intentId = active.intent_id;
     const message = workerMessage.trim();
-    if (side.handleCommand(message, () => dispatch({ type: "workerSideQuestionSent" }))) return;
+    if (side.handleCommand(message, () => setWorkerMessage(""))) return;
     if (!intentId || active.inherited || active.status !== "paused" || workerMessageSending || !message) return;
     if (workerMessageCharCount(message) > MAX_WORKER_MESSAGE_CHARS) {
-      toast.error(t("Messages cannot exceed {count} characters", { count: MAX_WORKER_MESSAGE_CHARS }));
+      toast.error(ui("screen.1b0aa8d7e87214", { v0: MAX_WORKER_MESSAGE_CHARS }));
       return;
     }
     const requestId = workerMessageRequestId || newWorkerMessageRequestID();
-    dispatch({ type: "workerMessageSendStarted", requestId });
+    if (!workerMessageRequestId) setWorkerMessageRequestId(requestId);
+    setWorkerMessageSending(true);
     api
       .sendWorkerMessage(taskId, intentId, message, requestId)
       .then((result) => {
         // The server records the user turn and streams the run over SSE, so there is
         // no optimistic insert: the message and the continuation arrive live.
         patchIntentState(intentId, result.state);
-        dispatch({ type: "workerMessageSent" });
-        toast.success(t("Message sent to Worker #{id}; execution resumed immediately", { id: intentId }));
+        setWorkerMessage("");
+        setWorkerMessageRequestId("");
+        toast.success(ui("screen.a62b2de9bbd0aa", { v0: intentId }));
       })
       .catch((error) => {
-        toast.error(t("Send failed: {error}", { error: (error as Error).message || t("please retry later") }));
+        toast.error(ui("screen.21e2615f9d508d", { v0: (error as Error).message || ui("screen.9ba4b48c2d1830") }));
       })
-      .finally(() => dispatch({ type: "request/finished", key: "workerSend" }));
+      .finally(() => setWorkerMessageSending(false));
   }
 
   const mainLoaded = !!store[currentMainKey]?.loaded;
-  // The send key is decided by system settings (localStorage); Enter sends by default.
+  // 发送键位由系统设置决定（localStorage），默认 Enter 发送。
   const sendMode = useChatSendMode();
   // What the transcript pane should show for the active session.
   const showLoader = !activeState || (activeState.loading && !activeState.loaded);
@@ -1385,9 +1614,9 @@ export function SessionsTab({
 
   return (
     <TooltipProvider delayDuration={300}>
-      {/* Height reserve: page header (title row + goal + Tabs ≈ 7.5rem) + content padding. Mobile p-4,
-        desktop lg:p-6, and desktop also needs scroll headroom, so the two tiers reserve 10rem / 13rem respectively — mobile
-        reusing 13rem would waste 3rem of transcript height. */}
+      {/* 高度预留：页面头部（标题行 + 目标 + Tabs ≈ 7.5rem）+ 内容内边距。手机端 p-4、
+        桌面端 lg:p-6，且桌面还要留出滚动余量，所以两档分别预留 10rem / 13rem —— 手机端
+        沿用 13rem 会白白吃掉 3rem 的记录高度。 */}
       <div
         className={cn(
           "grid h-[calc(100svh-10rem)] min-h-0 grid-cols-1 gap-4",
@@ -1401,7 +1630,7 @@ export function SessionsTab({
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => dispatch({ type: "sessionListToggled" })}
+                onClick={() => setListOpen((open) => !open)}
                 aria-expanded={listOpen}
                 aria-controls="session-list-panel"
                 className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-muted-foreground lg:pointer-events-none"
@@ -1409,7 +1638,7 @@ export function SessionsTab({
                 <ChevronDownIcon
                   className={cn("size-3.5 shrink-0 transition-transform lg:hidden", !listOpen && "-rotate-90")}
                 />
-                <span className="shrink-0">{t("Sessions")}</span>
+                <span className="shrink-0">{ui("screen.c980de330fcb10")}</span>
                 {!listOpen && (
                   <>
                     <span className="min-w-0 truncate text-foreground lg:hidden" title={activeDisplayTitle}>
@@ -1429,21 +1658,17 @@ export function SessionsTab({
                     "inline-flex items-center gap-1 text-[10px]",
                     sseLive ? "text-emerald-500" : "text-amber-500",
                   )}
-                  title={
-                    sseLive
-                      ? t("Live connection healthy")
-                      : t("Live connection lost, reconnecting automatically (history still visible)")
-                  }
+                  title={sseLive ? ui("screen.fa6a37f8021e59") : ui("screen.47e5803d19ab15")}
                 >
                   {sseLive ? (
                     <>
                       <span className="size-1 animate-pulse rounded-full bg-emerald-500" />
-                      {t("Live")}
+                      {ui("screen.c69ec2ffb0db8c")}
                     </>
                   ) : (
                     <>
                       <WifiOffIcon className="size-3" />
-                      {t("Reconnecting")}
+                      {ui("screen.ab7e3afbecbdaf")}
                     </>
                   )}
                 </span>
@@ -1453,7 +1678,7 @@ export function SessionsTab({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                    <span>{t("Task total")}</span>
+                    <span>{ui("screen.a6304c4eebab4b")}</span>
                     <span>·</span>
                     <TokenMetrics
                       input={taskTokens.input_tokens}
@@ -1463,12 +1688,11 @@ export function SessionsTab({
                   </div>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {t("Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}", {
-                    input: taskTokens.input_tokens.toLocaleString(intlLocale),
-                    output: taskTokens.output_tokens.toLocaleString(intlLocale),
-                    cacheRead: taskTokens.cache_read_tokens.toLocaleString(intlLocale),
-                    cacheWrite: taskTokens.cache_write_tokens.toLocaleString(intlLocale),
-                  })}
+                  {ui("screen.2087c777c06fef")}
+                  {taskTokens.input_tokens.toLocaleString()} {ui("screen.ac01baaa43d42b")}
+                  {taskTokens.output_tokens.toLocaleString()} {ui("screen.a32617219732b2")}
+                  {taskTokens.cache_read_tokens.toLocaleString()} {ui("screen.e7791e5f91bbd5")}{" "}
+                  {taskTokens.cache_write_tokens.toLocaleString()}
                 </TooltipContent>
               </Tooltip>
             )}
@@ -1485,7 +1709,7 @@ export function SessionsTab({
               {(["mainagent", "planner", "system", "worker"] as const).map((role) => {
                 const items = grouped[role];
                 if (!items.length) return null;
-                const Meta = roleMeta[role];
+                const Meta = roleMeta(ui)[role];
                 return (
                   <div key={role} className="flex flex-col gap-0.5">
                     <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-muted-foreground">
@@ -1494,10 +1718,10 @@ export function SessionsTab({
                       {role === "mainagent" && (
                         <button
                           type="button"
-                          onClick={() => dispatch({ type: "mainChanged", patch: { confirmNew: true } })}
+                          onClick={() => setConfirmNewMain(true)}
                           disabled={creatingMain}
-                          title={t("New main agent session (clears context, task state preserved)")}
-                          aria-label={t("New main agent session")}
+                          title={ui("screen.566e1839ce34d8")}
+                          aria-label={ui("screen.64581b6cb2b857")}
                           className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
                         >
                           {creatingMain ? (
@@ -1505,7 +1729,7 @@ export function SessionsTab({
                           ) : (
                             <PlusIcon className="size-3.5" />
                           )}
-                          {t("New")}
+                          {ui("screen.50ef2f4cf6a469")}
                         </button>
                       )}
                     </div>
@@ -1521,13 +1745,15 @@ export function SessionsTab({
                           unread={store[keyForSession(s)]?.unread}
                           onClick={() => {
                             approvalFocus.close();
-                            // On mobile this also collapses the list to give the height back to the transcript.
-                            dispatch({ type: "sessionSelected", id: s.id });
+                            setActiveId(s.id);
+                            setListOpen(false); // 手机端选完即收起，把高度还给会话记录
+                            setWorkerMessage("");
+                            setWorkerMessageRequestId("");
                           }}
                           controlling={controllingIntent === s.intent_id}
                           deleted={meta?.deleted}
                           onCancel={() => {
-                            dispatch({ type: "workerControlChanged", patch: { cancelIntent: s } });
+                            setCancelIntent(s);
                           }}
                         />
                       );
@@ -1544,14 +1770,14 @@ export function SessionsTab({
                         ) : (
                           <RotateCwIcon className="size-3.5" />
                         )}
-                        {t("Load earlier workers")}
+                        {ui("screen.279a6ac7544928")}
                       </button>
                     )}
                   </div>
                 );
               })}
               {mainLoaded && !workerSessions.length && (
-                <div className="px-2 py-1 text-xs text-muted-foreground">{t("No running worker sessions.")}</div>
+                <div className="px-2 py-1 text-xs text-muted-foreground">{ui("screen.20785247ce9fea")}</div>
               )}
             </div>
           </ScrollArea>
@@ -1560,11 +1786,10 @@ export function SessionsTab({
         {/* Right: transcript */}
         <SideQuestionWorkspace
           side={side}
-          label={
-            active.role === "worker"
-              ? `${t("Worker #{id}", { id: active.intent_id ?? "" })} · ${activeDisplayTitle}`
-              : activeDisplayTitle
-          }
+          label={active.role === "worker" ? `Worker #${active.intent_id} · ${activeDisplayTitle}` : activeDisplayTitle}
+          noSnapshotHint={isMain ? ui("screen.6f366ec16cc84e") : ui("screen.10a5540c63e8c8")}
+          emptyDescription={isMain ? ui("screen.15f927bcff550e") : ui("screen.1f866dfbace864")}
+          placeholder={isMain ? ui("screen.dc0916cb804643") : ui("screen.c19d5225096ab9")}
         >
           <div className="flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 sm:px-4 sm:py-2.5">
@@ -1573,7 +1798,7 @@ export function SessionsTab({
                 const meta = isWorker ? sessionMeta.get(active.id) : undefined;
                 // Worker: the intent moved into the transcript as a message, so the
                 // header shows a stable generic label (intent JSON stays on hover).
-                const title = isWorker ? t("Worker execution session") : active.title;
+                const title = isWorker ? ui("screen.f98b08db226e8c") : active.title;
                 const titleEl = <span className="min-w-0 truncate text-sm font-medium">{title}</span>;
                 return meta?.json ? (
                   <Tooltip>
@@ -1595,43 +1820,46 @@ export function SessionsTab({
                       className="max-w-28 shrink-0 font-normal"
                       aria-label={
                         activeResolution.available
-                          ? t("Current config: {name}", { name: resolutionLabel(activeResolution) })
-                          : t("Model unavailable")
+                          ? ui("screen.0b08d8de1a1a74", { v0: resolutionLabel(activeResolution, ui) })
+                          : ui("screen.e1035ed3a5c3a2")
                       }
                     >
                       <span className="truncate">
-                        {activeResolution.available ? resolutionLabel(activeResolution) : t("Model unavailable")}
+                        {activeResolution.available
+                          ? resolutionLabel(activeResolution, ui)
+                          : ui("screen.e1035ed3a5c3a2")}
                       </span>
                     </Badge>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="max-w-xs [overflow-wrap:anywhere]">
                     {activeResolution.available
-                      ? [resolutionLabel(activeResolution), activeResolution.model].filter(Boolean).join(" / ")
-                      : activeResolution.reason || t("No available LLM config")}
+                      ? [resolutionLabel(activeResolution, ui), activeResolution.model].filter(Boolean).join(" / ")
+                      : activeResolution.reason || ui("screen.b0733bf9f39537")}
                   </TooltipContent>
                 </Tooltip>
               )}
               {activeAssets && activeAssets.length > 0 && <WorkerAssetBadge assets={activeAssets} />}
               {active.inherited && active.source_task_id && (
                 <Badge variant="outline">
-                  {t("Source task #{id} · read-only history", { id: active.source_task_id })}
+                  {ui("screen.88b75b1fbea969")}
+                  {active.source_task_id} {ui("screen.89beb9557f8f6a")}
                 </Badge>
               )}
               {active.live && (
                 <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
                   <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-                  {t("Live")}
+                  {ui("screen.c69ec2ffb0db8c")}
                 </span>
               )}
               {activeState?.hasMore && (
-                <span className="text-[10px] text-muted-foreground" title={t("Scroll up to load earlier history")}>
-                  ↑ {t("Earlier history")}
+                <span className="text-[10px] text-muted-foreground" title={ui("screen.33d92fef436ad1")}>
+                  {ui("screen.571e32ca8432c4")}
                 </span>
               )}
               <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs text-muted-foreground max-sm:w-full max-sm:flex-wrap">
                 {tokenTotal.any && (
                   <Tooltip>
-                    {/* Mobile uses short labels (In/Cache/Out): long labels wrap this row onto two lines, further squeezing the transcript. */}
+                    {/* 手机端用短标签（入/缓/出）：长标签会把这一行撑成两行，进一步压缩记录区。 */}
                     <TooltipTrigger asChild>
                       <span className="inline-flex min-w-0 items-center">
                         <TokenMetrics
@@ -1651,22 +1879,21 @@ export function SessionsTab({
                       </span>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {t("Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}", {
-                        input: activeTokens.input_tokens.toLocaleString(intlLocale),
-                        output: activeTokens.output_tokens.toLocaleString(intlLocale),
-                        cacheRead: activeTokens.cache_read_tokens.toLocaleString(intlLocale),
-                        cacheWrite: activeTokens.cache_write_tokens.toLocaleString(intlLocale),
-                      })}
+                      {ui("screen.2087c777c06fef")}
+                      {activeTokens.input_tokens.toLocaleString()} {ui("screen.ac01baaa43d42b")}{" "}
+                      {activeTokens.output_tokens.toLocaleString()} {ui("screen.a32617219732b2")}{" "}
+                      {activeTokens.cache_read_tokens.toLocaleString()} {ui("screen.e7791e5f91bbd5")}{" "}
+                      {activeTokens.cache_write_tokens.toLocaleString()}
                     </TooltipContent>
                   </Tooltip>
                 )}
                 {runDuration != null && (
-                  <span className="inline-flex items-center gap-1" title={t("Run duration (first step → last step)")}>
+                  <span className="inline-flex items-center gap-1" title={ui("screen.f75b4a9748df01")}>
                     <ClockIcon className="size-3" />
-                    {formatDurationMs(runDuration)}
+                    {fmtDuration(runDuration)}
                   </span>
                 )}
-                {isMain && <span>{t("Interactive")}</span>}
+                {isMain && <span>{ui("screen.f2dea3d12b7806")}</span>}
               </div>
             </div>
             {(() => {
@@ -1676,15 +1903,11 @@ export function SessionsTab({
                 <div className="flex items-start gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2.5 text-xs">
                   <Trash2Icon className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                   <div className="min-w-0">
-                    <span className="font-medium text-destructive">{t("This intent was deleted by the user")}</span>
-                    <span className="text-muted-foreground">
-                      {t(
-                        "(execution stopped and the planner notified; the intent and its output are kept — view the history below)",
-                      )}
-                    </span>
+                    <span className="font-medium text-destructive">{ui("screen.2221b675c348fe")}</span>
+                    <span className="text-muted-foreground">{ui("screen.9bbc5376c04d97")}</span>
                     {dm.deleteReason && (
                       <p className="mt-1 break-words text-foreground">
-                        <span className="text-muted-foreground">{t("Deletion reason:")} </span>
+                        <span className="text-muted-foreground">{ui("screen.993abca68808e1")}</span>
                         {dm.deleteReason}
                       </p>
                     )}
@@ -1696,7 +1919,7 @@ export function SessionsTab({
               focus={{
                 ...approvalFocus,
                 close: () => {
-                  dispatch({ type: "navChanged", patch: { selectedSessionId: activeId } });
+                  setActiveId(activeId);
                   approvalFocus.close();
                 },
               }}
@@ -1711,25 +1934,26 @@ export function SessionsTab({
                 {activeState?.loadingMore && (
                   <div className="flex items-center justify-center gap-2 pb-2 text-xs text-muted-foreground">
                     <Loader2Icon className="size-3.5 animate-spin" />
-                    {t("Loading earlier history…")}
+                    {ui("screen.e652b73b3b9b99")}
                   </div>
                 )}
                 {showLoader ? (
                   <div className="flex items-center gap-2 pl-9 text-xs text-muted-foreground">
                     <Loader2Icon className="size-3.5 animate-spin" />
-                    {t("Loading activity stream…")}
+                    {ui("screen.d6795e0040775f")}
                   </div>
                 ) : activeState?.error ? (
                   <div className="flex items-center gap-2 pl-9 text-xs text-red-500">
                     <CircleXIcon className="size-3.5" />
-                    {t("Failed to load: {error}", { error: activeState.error })}
+                    {ui("screen.01de8216e0d025")}
+                    {activeState.error}
                     <Button
                       size="sm"
                       variant="ghost"
                       className="h-6 px-2 text-xs"
                       onClick={() => loadSession(activeKey)}
                     >
-                      {t("Retry")}
+                      {ui("screen.b8784c8dd5636f")}
                     </Button>
                   </div>
                 ) : activity.length ? (
@@ -1742,11 +1966,7 @@ export function SessionsTab({
                   />
                 ) : (
                   <div className="pl-9 text-xs text-muted-foreground">
-                    {isMain
-                      ? t(
-                          "No conversation yet. Message the main agent below to steer exploration or step into the flow.",
-                        )
-                      : t("No activity records.")}
+                    {isMain ? ui("screen.bea91526654ba5") : ui("screen.c9a480c629c7fe")}
                   </div>
                 )}
               </div>
@@ -1763,12 +1983,12 @@ export function SessionsTab({
                       >
                         <PaperclipIcon className="size-3 shrink-0 text-primary" />
                         <span className="max-w-[160px] truncate">{a.name}</span>
-                        <span className="text-muted-foreground">{formatBytes(a.size)}</span>
+                        <span className="text-muted-foreground">{fmtBytes(a.size)}</span>
                         <button
                           type="button"
                           className="ml-0.5 text-muted-foreground hover:text-foreground"
-                          onClick={() => dispatch({ type: "attachmentRemoved", path: a.path })}
-                          title={t("Remove")}
+                          onClick={() => setAttachments((p) => p.filter((x) => x.path !== a.path))}
+                          title={ui("screen.6135d4159e8925")}
                         >
                           <XIcon className="size-3" />
                         </button>
@@ -1787,15 +2007,11 @@ export function SessionsTab({
                   <MentionTextarea
                     inputGroup
                     rows={1}
-                    aria-label={t("Message the main agent")}
-                    placeholder={
-                      mainBusy
-                        ? t("The main agent is running; type /btw to ask a side question…")
-                        : t("Message the main agent; @ to reference findings, assets, and more…")
-                    }
+                    aria-label={ui("screen.363d9bfd334b70")}
+                    placeholder={mainBusy ? ui("screen.d7c4d106ba40b4") : ui("screen.37bfd75d1dd86e")}
                     value={input}
                     disabled={sending}
-                    onValueChange={(value) => dispatch({ type: "inputChanged", input: value })}
+                    onValueChange={setInput}
                     onKeyDown={(e) => {
                       if (!shouldSubmitOnKey(e, sendMode)) return;
                       e.preventDefault();
@@ -1809,13 +2025,13 @@ export function SessionsTab({
                       variant="ghost"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={mainBusy || uploading}
-                      title={t("Upload file")}
-                      aria-label={t("Upload file")}
+                      title={ui("screen.bb5caa9c59767e")}
+                      aria-label={ui("screen.bb5caa9c59767e")}
                     >
                       {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
                     </InputGroupButton>
                     {mainBusy && isBtwCommand(input) && (
-                      <InputGroupButton size="icon-xs" onClick={send} aria-label={t("Send side question")}>
+                      <InputGroupButton size="icon-xs" onClick={send} aria-label={ui("screen.98687574006380")}>
                         <ArrowUpIcon />
                       </InputGroupButton>
                     )}
@@ -1826,8 +2042,8 @@ export function SessionsTab({
                         variant="destructive"
                         onClick={stop}
                         disabled={stopping}
-                        title={t("Stop current execution")}
-                        aria-label={t("Stop current execution")}
+                        title={ui("screen.a3f522cd14c376")}
+                        aria-label={ui("screen.a3f522cd14c376")}
                       >
                         {stopping ? <Loader2Icon className="animate-spin" /> : <SquareIcon />}
                       </InputGroupButton>
@@ -1838,8 +2054,8 @@ export function SessionsTab({
                         variant="default"
                         onClick={send}
                         disabled={(!input.trim() && attachments.length === 0) || sending}
-                        title={t("Send message")}
-                        aria-label={t("Send message")}
+                        title={ui("screen.008814832cf702")}
+                        aria-label={ui("screen.008814832cf702")}
                       >
                         {sending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
                       </InputGroupButton>
@@ -1855,12 +2071,13 @@ export function SessionsTab({
                   <MentionTextarea
                     inputGroup
                     rows={1}
-                    aria-label={t("Message Worker #{id}", { id: active.intent_id ?? "" })}
-                    placeholder={t("Message Worker #{id}; @ to reference records and adjust execution direction…", {
-                      id: active.intent_id ?? "",
-                    })}
+                    aria-label={ui("screen.6a582d3fc4a621", { v0: active.intent_id })}
+                    placeholder={ui("screen.b1f103882baf0b", { v0: active.intent_id })}
                     value={workerMessage}
-                    onValueChange={(value) => dispatch({ type: "workerMessageChanged", message: value })}
+                    onValueChange={(value) => {
+                      setWorkerMessage(value);
+                      setWorkerMessageRequestId("");
+                    }}
                     onKeyDown={(event) => {
                       if (!shouldSubmitOnKey(event, sendMode)) return;
                       event.preventDefault();
@@ -1880,7 +2097,11 @@ export function SessionsTab({
                       {workerMessageCharCount(workerMessage)}/{MAX_WORKER_MESSAGE_CHARS}
                     </span>
                     {active.status === "running" && isBtwCommand(workerMessage) && (
-                      <InputGroupButton size="icon-xs" onClick={sendWorkerChat} aria-label={t("Send side question")}>
+                      <InputGroupButton
+                        size="icon-xs"
+                        onClick={sendWorkerChat}
+                        aria-label={ui("screen.98687574006380")}
+                      >
                         <ArrowUpIcon />
                       </InputGroupButton>
                     )}
@@ -1891,8 +2112,8 @@ export function SessionsTab({
                         variant="destructive"
                         onClick={() => void controlWorker(active, "pause")}
                         disabled={controllingIntent === active.intent_id}
-                        title={t("Pause current worker")}
-                        aria-label={t("Pause current worker")}
+                        title={ui("screen.6f9a3e2c61881e")}
+                        aria-label={ui("screen.6f9a3e2c61881e")}
                       >
                         {controllingIntent === active.intent_id ? (
                           <Loader2Icon className="animate-spin" />
@@ -1908,13 +2129,13 @@ export function SessionsTab({
                           variant="ghost"
                           onClick={() => void controlWorker(active, "resume")}
                           disabled={controllingIntent === active.intent_id || workerMessageSending}
-                          title={t("Continue execution directly without sending a message")}
-                          aria-label={t("Continue execution directly")}
+                          title={ui("screen.40e3bb6af665f4")}
+                          aria-label={ui("screen.e0735549b38d1c")}
                         >
                           {controllingIntent === active.intent_id ? (
                             <Loader2Icon className="animate-spin" />
                           ) : (
-                            t("Continue directly")
+                            ui("screen.0e41fb0ee01f37")
                           )}
                         </InputGroupButton>
                         <InputGroupButton
@@ -1926,8 +2147,8 @@ export function SessionsTab({
                             !workerMessage.trim() ||
                             workerMessageCharCount(workerMessage) > MAX_WORKER_MESSAGE_CHARS
                           }
-                          title={t("Send message")}
-                          aria-label={t("Send message")}
+                          title={ui("screen.008814832cf702")}
+                          aria-label={ui("screen.008814832cf702")}
                         >
                           {workerMessageSending ? <Spinner /> : <ArrowUpIcon />}
                         </InputGroupButton>
@@ -1950,99 +2171,104 @@ export function SessionsTab({
           open={cancelIntent !== null}
           onOpenChange={(open) => {
             if (!open) {
-              dispatch({ type: "cancelDialogClosed" });
+              setCancelIntent(null);
+              setCancelReason("");
+              setDeleteMode("soft");
             }
           }}
         >
           <AlertDialogContent className="max-w-[min(32rem,calc(100vw-2rem))]">
             <AlertDialogHeader>
-              <AlertDialogTitle>{t("Delete Worker #{id}?", { id: cancelIntent?.intent_id ?? "" })}</AlertDialogTitle>
+              <AlertDialogTitle>
+                {ui("screen.916bc5cd48a35b")}
+                {cancelIntent?.intent_id}
+                {ui("punctuation.d6a4e79b56")}
+              </AlertDialogTitle>
               <AlertDialogDescription className="break-words whitespace-normal">
-                {deleteMode === "hard"
-                  ? boldMarkup(
-                      t(
-                        "**Hard delete** physically removes this intent and the downstream nodes **supported solely by it** (cascading to the leaves to avoid orphaned data); shared nodes, goals, and the task's root facts are kept. **This action is irreversible.** The planner is notified of the deletion and re-plans accordingly.",
-                      ),
-                    )
-                  : boldMarkup(
-                      t(
-                        '**Soft delete** marks the intent as "deleted" and records the reason; the intent node, execution records, registered facts, and findings **are all kept**. The planner receives "intent deleted by user + reason" and re-plans accordingly.',
-                      ),
-                    )}
+                {deleteMode === "hard" ? (
+                  <>
+                    <strong>{ui("screen.33eaccf35ad385")}</strong>
+                    {ui("screen.789f579dec3bcd")}
+                    <strong>{ui("screen.0cd766d2552a68")}</strong>
+                    {ui("screen.daac17af0bc5c4")}
+                    <strong>{ui("screen.1b76ebaf1e09d3")}</strong>
+                    {ui("screen.7fed15225c2b66")}
+                  </>
+                ) : (
+                  <>
+                    <strong>{ui("screen.1c447356ee43c8")}</strong>
+                    {ui("screen.8c7cd3a346a1c0")}
+                    <strong>{ui("screen.294933d8f404bb")}</strong>
+                    {ui("screen.ea6735b3077897")}
+                  </>
+                )}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <div className="grid gap-3 py-1">
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => dispatch({ type: "workerControlChanged", patch: { deleteMode: "soft" } })}
+                  onClick={() => setDeleteMode("soft")}
                   className={cn(
                     "rounded-md border px-3 py-2 text-left text-sm transition-colors",
                     deleteMode === "soft" ? "border-primary bg-primary/5" : "hover:bg-accent",
                   )}
                 >
-                  <div className="font-medium">{t("Soft delete")}</div>
-                  <div className="text-xs text-muted-foreground">{t("Data kept, traceable")}</div>
+                  <div className="font-medium">{ui("screen.1c447356ee43c8")}</div>
+                  <div className="text-xs text-muted-foreground">{ui("screen.5838c0c99cb1ed")}</div>
                 </button>
                 <button
                   type="button"
-                  onClick={() => dispatch({ type: "workerControlChanged", patch: { deleteMode: "hard" } })}
+                  onClick={() => setDeleteMode("hard")}
                   className={cn(
                     "rounded-md border px-3 py-2 text-left text-sm transition-colors",
                     deleteMode === "hard" ? "border-destructive bg-destructive/5" : "hover:bg-accent",
                   )}
                 >
-                  <div className="font-medium">{t("Hard delete")}</div>
-                  <div className="text-xs text-muted-foreground">{t("Cascade removal, irreversible")}</div>
+                  <div className="font-medium">{ui("screen.33eaccf35ad385")}</div>
+                  <div className="text-xs text-muted-foreground">{ui("screen.8106b6e7d372bc")}</div>
                 </button>
               </div>
               <div className="grid gap-2">
                 <label htmlFor="cancel-reason" className="text-sm font-medium">
-                  {t("Deletion reason (required)")}
+                  {ui("screen.3031163a44fef4")}
                 </label>
                 <Textarea
                   id="cancel-reason"
                   value={cancelReason}
-                  onChange={(e) => dispatch({ type: "workerControlChanged", patch: { cancelReason: e.target.value } })}
-                  placeholder={t(
-                    "Explain why this intent is being deleted, e.g. wrong direction / goal obsolete / duplicate of another intent…",
-                  )}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder={ui("screen.03d1fdff4ae4ed")}
                   rows={3}
                   autoFocus
                 />
               </div>
             </div>
             <AlertDialogFooter>
-              <AlertDialogCancel>{t("Back")}</AlertDialogCancel>
+              <AlertDialogCancel>{ui("screen.572cf45ba43634")}</AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
                 disabled={!cancelIntent || controllingIntent !== null || !cancelReason.trim()}
                 onClick={() => cancelIntent && void controlWorker(cancelIntent, "cancel", cancelReason, deleteMode)}
               >
                 {controllingIntent ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />}
-                {deleteMode === "hard" ? t("Delete permanently") : t("Confirm delete")}
+                {deleteMode === "hard" ? ui("screen.7aa6d0ef5feb74") : ui("screen.a3ea3c17b401bd")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
 
-        <AlertDialog
-          open={confirmNewMain}
-          onOpenChange={(open) => !open && dispatch({ type: "mainChanged", patch: { confirmNew: false } })}
-        >
+        <AlertDialog open={confirmNewMain} onOpenChange={(open) => !open && setConfirmNewMain(false)}>
           <AlertDialogContent className="max-w-[min(32rem,calc(100vw-2rem))]">
             <AlertDialogHeader>
-              <AlertDialogTitle>{t("Start a new session?")}</AlertDialogTitle>
+              <AlertDialogTitle>{ui("screen.5c04734285accd")}</AlertDialogTitle>
               <AlertDialogDescription className="break-words whitespace-normal">
-                {t(
-                  "The current session will be archived (you can switch back anytime) and the main agent continues with a clean context. The task's graph, assets, and goals are unaffected.",
-                )}
+                {ui("screen.7cd8b965bfe2a3")}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={creatingMain}>{t("Cancel")}</AlertDialogCancel>
+              <AlertDialogCancel disabled={creatingMain}>{ui("screen.2cd0f3be8738a8")}</AlertDialogCancel>
               <AlertDialogAction disabled={creatingMain} onClick={() => void createMainSession()}>
-                {creatingMain ? t("Starting…") : t("Start new session")}
+                {creatingMain ? ui("screen.c4d0edd8c65ac4") : ui("screen.a0da8597ba75bb")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

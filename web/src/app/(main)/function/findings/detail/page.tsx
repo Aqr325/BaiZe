@@ -1,14 +1,17 @@
 "use client";
-
 import * as React from "react";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, BotIcon, FileTextIcon, Loader2Icon, ShieldAlertIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
+import { EvidenceGradeBadge } from "@/components/evidence-grade-badge";
+import { FindingAutoChat } from "@/components/finding-auto-chat";
+import { FindingReproductionPanel } from "@/components/finding-reproduction-panel";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
@@ -21,19 +24,11 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useQueryState } from "@/hooks/use-query-state";
-import { intlLocale, t } from "@/i18n";
+import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import { findingReturnHref } from "@/lib/navigation";
 import { statusMeta } from "@/lib/status";
-import type { Finding, FindingReportState, FindingStatus, Severity } from "@/lib/types";
+import type { Finding, FindingStatus, Severity } from "@/lib/types";
 
-import {
-  FINDING_REPORT_STATES,
-  REPORT_STATE_META,
-  ReportStateBadge,
-  VerificationBadge,
-} from "../_components/findings-table";
 import { FindingLineageView } from "./lineage";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
@@ -49,8 +44,14 @@ const FINDING_STATUSES: FindingStatus[] = [
   "risk_accepted",
 ];
 
-function fmtTime(ts: string) {
-  return new Date(ts).toLocaleString(intlLocale);
+function fmtTime(ts: string, ui: UITranslate) {
+  return new Date(ts).toLocaleString(ui("screen.91610255157661"));
+}
+
+function usesStructuredReproduction(report: string) {
+  return (
+    /^##\s+(?:复现步骤|测试过程|复现过程)\s*$/im.test(report) && /^\s*(?:###\s*)?步骤\s*\d+[.、:：)）]/im.test(report)
+  );
 }
 
 // FieldRow is one label/value line in the right-hand status panel.
@@ -64,13 +65,20 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 function FindingDetailInner() {
+  const { ui, liveUI } = useUITranslation();
+
+  const { t } = useTranslation();
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
-  const backHref = findingReturnHref(searchParams.get("from_task") ?? searchParams.get("context_task"));
   const contextTaskId = searchParams.get("context_task") ?? "";
+  const backHref = contextTaskId ? `/function/tasks/detail?id=${contextTaskId}&tab=findings` : "/function/findings";
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
-  const [tab, setTab] = useQueryState("tab", "overview", ["overview", "lineage"]);
+  const [tab, setTab] = React.useState("overview");
+  const [reportGenerating, setReportGenerating] = React.useState(false);
+  const [autoChatOpen, setAutoChatOpen] = React.useState(false);
+  const [reportChatOpen, setReportChatOpen] = React.useState(false);
+  const title = finding?.name || finding?.vulnclass || ui("screen.54b89f90127458");
 
   const load = React.useCallback(() => {
     if (!id) {
@@ -95,13 +103,13 @@ function FindingDetailInner() {
       try {
         const updated = await api.setFindingSeverity(id, next);
         setFinding(updated);
-        toast.success(t('Severity changed to "{label}"', { label: statusMeta("severity", next).label }));
+        toast.success(liveUI("screen.2ef0f1dd23335c", { v0: statusMeta("severity", next, t).label }));
       } catch (e) {
         setFinding((cur) => (cur ? { ...cur, severity: prev } : cur));
-        toast.error(t("Update failed: {error}", { error: (e as Error).message }));
+        toast.error(liveUI("screen.4f2e8a8d4cb328") + (e as Error).message);
       }
     },
-    [finding, id],
+    [finding, id, t, liveUI],
   );
 
   const changeStatus = React.useCallback(
@@ -112,40 +120,42 @@ function FindingDetailInner() {
       try {
         const updated = await api.setFindingStatus(id, next);
         setFinding(updated);
-        toast.success(t('Status changed to "{label}"', { label: statusMeta("finding", next).label }));
+        toast.success(liveUI("screen.96d69e2bc13dcd", { v0: statusMeta("finding", next, t).label }));
       } catch (e) {
         setFinding((cur) => (cur ? { ...cur, status: prev } : cur));
-        toast.error(t("Update failed: {error}", { error: (e as Error).message }));
+        toast.error(liveUI("screen.4f2e8a8d4cb328") + (e as Error).message);
       }
     },
-    [finding, id],
+    [finding, id, t, liveUI],
   );
 
-  const changeReportState = React.useCallback(
-    async (next: FindingReportState) => {
-      if (!finding || finding.inherited || next === (finding.report_state ?? "none")) return;
-      const prev = finding.report_state ?? "none";
-      setFinding({ ...finding, report_state: next });
-      try {
-        const updated = await api.setFindingReportState(id, next);
-        setFinding(updated);
-        toast.success(t('Report stage changed to "{label}"', { label: REPORT_STATE_META[next].label }));
-      } catch (e) {
-        setFinding((cur) => (cur ? { ...cur, report_state: prev } : cur));
-        toast.error(t("Update failed: {error}", { error: (e as Error).message }));
-      }
-    },
-    [finding, id],
-  );
+  const generateReport = React.useCallback(async () => {
+    if (!finding || finding.inherited || reportGenerating) return;
+    setReportGenerating(true);
+    try {
+      await api.generateFindingReport(id);
+      toast.success(liveUI("screen.111a2943460953"));
+      // The reporter runs asynchronously. Refresh once after it has had a
+      // chance to persist the report, while keeping the button available if
+      // the run is delayed or interrupted.
+      window.setTimeout(() => void load(), 2000);
+    } catch (e) {
+      toast.error(liveUI("screen.e89e7c308d04f7") + (e as Error).message);
+    } finally {
+      setReportGenerating(false);
+    }
+  }, [finding, id, load, reportGenerating, liveUI]);
 
   if (!finding) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">{loaded ? t("Finding {id} not found", { id }) : t("Loading…")}</p>
+        <p className="text-muted-foreground">
+          {loaded ? ui("screen.ffa4db03812c67", { v0: id }) : ui("screen.4927a53bcc886a")}
+        </p>
         {loaded && (
           <Button asChild variant="outline">
             <Link href={backHref}>
-              <ArrowLeftIcon /> {t("Back to findings")}
+              <ArrowLeftIcon /> {ui("screen.70905680979626")}
             </Link>
           </Button>
         )}
@@ -153,271 +163,343 @@ function FindingDetailInner() {
     );
   }
 
-  const title = finding.name || finding.vulnclass || t("Uncategorized");
+  const structuredReproduction = usesStructuredReproduction(finding.report || "");
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
-      {/* Sticky header */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href={backHref}>
-              <ArrowLeftIcon />
-            </Link>
-          </Button>
-          <ShieldAlertIcon className="size-4 text-muted-foreground" />
-          <h1 className="max-w-md truncate text-sm font-semibold" title={title}>
-            {title}
-          </h1>
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">#{finding.id}</code>
-          <Separator orientation="vertical" className="mx-1 h-4" />
-          <StatusBadge domain="severity" value={finding.severity} dot />
-          <StatusBadge domain="finding" value={finding.status} dot />
-          <ReportStateBadge state={finding.report_state} />
-          <VerificationBadge finding={finding} />
-          {finding.inherited && finding.source_task_id && (
-            <Badge variant="outline">{t("Source task #{id} · read-only", { id: finding.source_task_id })}</Badge>
-          )}
-        </div>
-        <TabsList>
-          <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
-          <TabsTrigger value="lineage">{t("Exploration graph")}</TabsTrigger>
-        </TabsList>
-      </header>
-
-      {/* Tab content */}
-      <div className="flex-1 p-4 lg:p-6">
-        {/* Overview: left (digest + evidence) / right (status panel) */}
-        <TabsContent value="overview" className="mt-0">
-          <div className="grid gap-4 lg:grid-cols-3">
-            {/* Left column */}
-            <div className="flex flex-col gap-4 lg:col-span-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">{t("Digest")}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || t("(no digest)")}</p>
-                </CardContent>
-              </Card>
-              <FindingRetestPanel key={id} findingId={id} readOnly={finding.inherited} onCompleted={load} />
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">{t("Evidence / PoC")}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {finding.evidence ? (
-                    <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-                      {finding.evidence}
-                    </pre>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{t("(no evidence)")}</p>
-                  )}
-                </CardContent>
-              </Card>
-              {finding.counterevidence?.trim() && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm">{t("Counterevidence")}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.counterevidence}</p>
-                  </CardContent>
-                </Card>
-              )}
-              {finding.confidence_rationale?.trim() && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm">{t("Confidence rationale")}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.confidence_rationale}</p>
-                  </CardContent>
-                </Card>
-              )}
-              <FindingTrafficPanel
-                key={id}
-                findingId={id}
-                contextTask={contextTaskId || undefined}
-                readOnly={finding.inherited}
-                onChanged={load}
-              />
-              {/* Below evidence: detailed report (rendered Markdown) */}
-              <Card>
-                <CardHeader className="flex-row items-center justify-between">
-                  <CardTitle className="text-sm">{t("Detailed report")}</CardTitle>
-                  {finding.report && <CopyButton text={finding.report} successMessage={t("Detailed report copied")} />}
-                </CardHeader>
-                <CardContent>
-                  {finding.report_stale ? (
-                    <Alert>
-                      <AlertDescription>
-                        {t("Traffic evidence has changed; the detailed report is pending an update.")}
-                      </AlertDescription>
-                    </Alert>
-                  ) : null}
-                  {finding.report ? (
-                    <Markdown text={finding.report} />
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{t("No detailed report yet.")}</p>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Right column: status panel */}
-            <Card className="h-fit lg:sticky lg:top-24">
-              <CardHeader>
-                <CardTitle className="text-sm">{t("Status")}</CardTitle>
-              </CardHeader>
-              <CardContent className="divide-y">
-                {/* Vulnerability ID */}
-                <FieldRow label={t("Vulnerability ID")}>
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    #{finding.id}
-                  </code>
-                </FieldRow>
-
-                {/* Severity */}
-                <FieldRow label={t("Severity")}>
-                  {finding.inherited ? (
-                    <StatusBadge domain="severity" value={finding.severity} dot />
-                  ) : (
-                    <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
-                        <StatusBadge domain="severity" value={finding.severity} dot />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end">
-                        <SelectGroup>
-                          {SEVERITIES.map((sv) => (
-                            <SelectItem key={sv} value={sv}>
-                              {statusMeta("severity", sv).label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
-
-                {/* Triage status */}
-                <FieldRow label={t("Triage status")}>
-                  {finding.inherited ? (
-                    <StatusBadge domain="finding" value={finding.status} dot />
-                  ) : (
-                    <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
-                        <StatusBadge domain="finding" value={finding.status} dot />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end">
-                        <SelectGroup>
-                          {FINDING_STATUSES.map((st) => (
-                            <SelectItem key={st} value={st}>
-                              {statusMeta("finding", st).label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
-
-                <FieldRow label={t("Report stage")}>
-                  {finding.inherited ? (
-                    <ReportStateBadge state={finding.report_state} />
-                  ) : (
-                    <Select
-                      value={finding.report_state ?? "none"}
-                      onValueChange={(v) => changeReportState(v as FindingReportState)}
-                    >
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
-                        <ReportStateBadge state={finding.report_state} />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end">
-                        <SelectGroup>
-                          {FINDING_REPORT_STATES.map((st) => (
-                            <SelectItem key={st} value={st}>
-                              {REPORT_STATE_META[st].label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
-
-                {/* Verification: automated outcome; the note explains any state other than verified */}
-                {finding.verification_status && (
-                  <FieldRow label={t("Verification")}>
-                    <VerificationBadge finding={finding} />
-                    {finding.verification_status !== "verified" && finding.verification_note?.trim() && (
-                      <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
-                        {finding.verification_note}
-                      </p>
-                    )}
-                  </FieldRow>
-                )}
-
-                {/* Vulnerability type */}
-                <FieldRow label={t("Vulnerability type")}>
-                  {finding.vulnclass ? (
-                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{finding.vulnclass}</code>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </FieldRow>
-
-                {/* Assets */}
-                <FieldRow label={t("Assets")}>
-                  {finding.assets && finding.assets.length > 0 ? (
-                    <div className="flex flex-wrap justify-end gap-1">
-                      {finding.assets.map((a) => (
-                        <code
-                          key={a.id}
-                          className="max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                          title={`${a.type} · ${a.label}`}
-                        >
-                          {a.label}
-                        </code>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </FieldRow>
-
-                {/* Task */}
-                <FieldRow label={t("Task")}>
-                  {finding.task_id ? (
-                    <Link
-                      href={`/function/tasks/detail?id=${finding.task_id}`}
-                      className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
-                      title={finding.task_description}
-                    >
-                      <span className="truncate">{finding.task_description || `#${finding.task_id}`}</span>
-                      <ArrowUpRightIcon className="size-3 shrink-0" />
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">{t("— (task deleted)")}</span>
-                  )}
-                </FieldRow>
-
-                {/* Found at */}
-                <FieldRow label={t("Found at")}>
-                  <span className="tabular-nums">{fmtTime(finding.ts)}</span>
-                </FieldRow>
-              </CardContent>
-            </Card>
+    <>
+      <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
+        {/* Sticky header */}
+        <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <SidebarTrigger className="-ml-1" />
+            <Button asChild variant="ghost" size="icon" className="size-7">
+              <Link href={backHref}>
+                <ArrowLeftIcon />
+              </Link>
+            </Button>
+            <ShieldAlertIcon className="size-4 text-muted-foreground" />
+            {finding.case_id ? (
+              <Button asChild variant="outline" size="sm">
+                <Link
+                  href={`/function/findings/case?id=${finding.case_id}${contextTaskId ? `&context_task=${contextTaskId}` : ""}`}
+                >
+                  {ui("screen.5f3578d71ca2a2")}
+                </Link>
+              </Button>
+            ) : null}
+            <h1 className="max-w-md truncate text-sm font-semibold" title={title}>
+              {title}
+            </h1>
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+              #{finding.id}
+            </code>
+            <Separator orientation="vertical" className="mx-1 h-4" />
+            <StatusBadge domain="severity" value={finding.severity} dot />
+            <StatusBadge domain="finding" value={finding.status} dot />
+            <EvidenceGradeBadge grade={finding.evidence_grade} dot />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAutoChatOpen(true)}
+              title={ui("screen.52cafa6dd8b534")}
+            >
+              <BotIcon data-icon="inline-start" />
+              {ui("screen.a13bf2e491daad")}
+            </Button>
+            {!finding.inherited ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setReportChatOpen(true)}
+                title={ui("screen.475a9a4ab75321")}
+              >
+                <FileTextIcon data-icon="inline-start" />
+                {ui("screen.552b1bc6b1d807")}
+              </Button>
+            ) : null}
+            {finding.inherited && finding.source_task_id && (
+              <Badge variant="outline">
+                {ui("screen.88b75b1fbea969")}
+                {finding.source_task_id} {ui("screen.8feecd4f35005e")}
+              </Badge>
+            )}
           </div>
-        </TabsContent>
+          <TabsList>
+            <TabsTrigger value="overview">{ui("screen.fea405f9b01d14")}</TabsTrigger>
+            <TabsTrigger value="lineage">{ui("screen.c292d0de066e85")}</TabsTrigger>
+          </TabsList>
+        </header>
 
-        {/* Exploration graph: the attack chain traced back from the task's initial node to this finding's node */}
-        <TabsContent value="lineage" className="mt-0">
-          <FindingLineageView findingId={finding.id} />
-        </TabsContent>
-      </div>
-    </Tabs>
+        {/* Tab content */}
+        <div className="flex-1 p-4 lg:p-6">
+          {/* 概览：左（摘要 + 证据）/ 右（状态区） */}
+          <TabsContent value="overview" className="mt-0">
+            <div className="grid gap-4 lg:grid-cols-3">
+              {/* 左栏 */}
+              <div className="flex flex-col gap-4 lg:col-span-2">
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-sm">{ui("screen.21c04b2eeeb431")}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                      {finding.summary || ui("screen.e0cea5c3049cb8")}
+                    </p>
+                  </CardContent>
+                </Card>
+                {structuredReproduction ? (
+                  <FindingReproductionPanel finding={finding} contextTask={contextTaskId || undefined} />
+                ) : (
+                  <>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="text-sm">{ui("screen.c13ed981c63391")}</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        {finding.evidence ? (
+                          <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+                            {finding.evidence}
+                          </pre>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">{ui("screen.2a4a67ca9bce1b")}</p>
+                        )}
+                      </CardContent>
+                    </Card>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="text-sm">证据链四要素</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        {finding.trigger_point || finding.data_flow || finding.repro_conditions || finding.impact ? (
+                          <dl className="grid gap-2 text-sm">
+                            {finding.trigger_point ? (
+                              <div>
+                                <dt className="text-muted-foreground">触发点</dt>
+                                <dd className="mt-0.5 whitespace-pre-wrap font-mono text-xs">
+                                  {finding.trigger_point}
+                                </dd>
+                              </div>
+                            ) : null}
+                            {finding.data_flow ? (
+                              <div>
+                                <dt className="text-muted-foreground">数据流</dt>
+                                <dd className="mt-0.5 whitespace-pre-wrap font-mono text-xs">{finding.data_flow}</dd>
+                              </div>
+                            ) : null}
+                            {finding.repro_conditions ? (
+                              <div>
+                                <dt className="text-muted-foreground">复现条件</dt>
+                                <dd className="mt-0.5 whitespace-pre-wrap font-mono text-xs">
+                                  {finding.repro_conditions}
+                                </dd>
+                              </div>
+                            ) : null}
+                            {finding.impact ? (
+                              <div>
+                                <dt className="text-muted-foreground">影响面</dt>
+                                <dd className="mt-0.5 whitespace-pre-wrap font-mono text-xs">{finding.impact}</dd>
+                              </div>
+                            ) : null}
+                          </dl>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">
+                            该发现未提供结构化证据链（触发点/数据流/复现条件/影响面），按「待验证线索」对待。
+                          </p>
+                        )}
+                      </CardContent>
+                    </Card>
+                    <FindingTrafficPanel
+                      key={`traffic:${id}`}
+                      findingId={id}
+                      contextTask={contextTaskId || undefined}
+                      readOnly={finding.inherited}
+                      onChanged={load}
+                    />
+                    <Card>
+                      <CardHeader className="flex-row items-center justify-between">
+                        <CardTitle className="text-sm">{ui("screen.566e5ab4ab0638")}</CardTitle>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {finding.report && (
+                            <CopyButton text={finding.report} successMessage={ui("screen.10a2e40390af5f")} />
+                          )}
+                          {!finding.inherited ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void generateReport()}
+                              disabled={reportGenerating}
+                              title={ui("screen.3f97843e926552")}
+                            >
+                              {reportGenerating ? (
+                                <Loader2Icon data-icon="inline-start" className="animate-spin" />
+                              ) : (
+                                <FileTextIcon data-icon="inline-start" />
+                              )}
+                              {finding.report ? ui("screen.f84bafca63ccf1") : ui("screen.dcd161e3bed30d")}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        {finding.report_stale ? (
+                          <Alert>
+                            <AlertDescription>{ui("screen.2ba06b4abdd2d0")}</AlertDescription>
+                          </Alert>
+                        ) : null}
+                        {finding.report ? (
+                          <Markdown text={finding.report} />
+                        ) : (
+                          <p className="text-sm text-muted-foreground">{ui("screen.6283d9ab225878")}</p>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </>
+                )}
+              </div>
+
+              {/* 右栏：状态区 */}
+              <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-24 lg:self-start">
+                <Card className="h-fit">
+                  <CardHeader>
+                    <CardTitle className="text-sm">{ui("screen.6320b4a8722a85")}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="divide-y">
+                    {/* 漏洞 ID */}
+                    <FieldRow label={ui("screen.9d915a47a5e62b")}>
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        #{finding.id}
+                      </code>
+                    </FieldRow>
+
+                    {/* 严重等级 */}
+                    <FieldRow label={ui("screen.2e21284b7229e6")}>
+                      {finding.inherited ? (
+                        <StatusBadge domain="severity" value={finding.severity} dot />
+                      ) : (
+                        <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
+                          <SelectTrigger
+                            size="sm"
+                            className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
+                          >
+                            <StatusBadge domain="severity" value={finding.severity} dot />
+                          </SelectTrigger>
+                          <SelectContent position="popper" align="end">
+                            <SelectGroup>
+                              {SEVERITIES.map((sv) => (
+                                <SelectItem key={sv} value={sv}>
+                                  {statusMeta("severity", sv, t).label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </FieldRow>
+
+                    {/* 处理状态 */}
+                    <FieldRow label={ui("screen.d5e74de3449e74")}>
+                      {finding.inherited ? (
+                        <StatusBadge domain="finding" value={finding.status} dot />
+                      ) : (
+                        <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
+                          <SelectTrigger
+                            size="sm"
+                            className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
+                          >
+                            <StatusBadge domain="finding" value={finding.status} dot />
+                          </SelectTrigger>
+                          <SelectContent position="popper" align="end">
+                            <SelectGroup>
+                              {FINDING_STATUSES.map((st) => (
+                                <SelectItem key={st} value={st}>
+                                  {statusMeta("finding", st, t).label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </FieldRow>
+
+                    {/* 漏洞类型 */}
+                    <FieldRow label={ui("screen.5600494fad709b")}>
+                      {finding.vulnclass ? (
+                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{finding.vulnclass}</code>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </FieldRow>
+
+                    {/* 涉及资产 */}
+                    <FieldRow label={ui("screen.9747b6a94b737f")}>
+                      {finding.assets && finding.assets.length > 0 ? (
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {finding.assets.map((a) => (
+                            <code
+                              key={a.id}
+                              className="max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+                              title={`${a.type} · ${a.label}`}
+                            >
+                              {a.label}
+                            </code>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </FieldRow>
+
+                    {/* 所属任务 */}
+                    <FieldRow label={ui("screen.9f232c4d19886f")}>
+                      {finding.task_id ? (
+                        <Link
+                          href={`/function/tasks/detail?id=${finding.task_id}`}
+                          className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
+                          title={finding.task_description}
+                        >
+                          <span className="truncate">{finding.task_description || `#${finding.task_id}`}</span>
+                          <ArrowUpRightIcon className="size-3 shrink-0" />
+                        </Link>
+                      ) : (
+                        <span className="text-muted-foreground">{ui("screen.06ae67d1f3260f")}</span>
+                      )}
+                    </FieldRow>
+
+                    {/* 发现时间 */}
+                    <FieldRow label={ui("screen.8e2a2e97e23d2a")}>
+                      <span className="tabular-nums">{fmtTime(finding.ts, ui)}</span>
+                    </FieldRow>
+                  </CardContent>
+                </Card>
+                <FindingRetestPanel
+                  key={`retest:${id}`}
+                  findingId={id}
+                  readOnly={finding.inherited}
+                  onCompleted={load}
+                />
+              </div>
+            </div>
+          </TabsContent>
+
+          {/* 链路图：从任务初始节点回溯到本漏洞节点的攻击链路 */}
+          <TabsContent value="lineage" className="mt-0">
+            <FindingLineageView findingId={finding.id} />
+          </TabsContent>
+        </div>
+      </Tabs>
+      <FindingAutoChat findingId={finding.id} findingTitle={title} open={autoChatOpen} onOpenChange={setAutoChatOpen} />
+      <FindingAutoChat
+        findingId={finding.id}
+        findingTitle={title}
+        agentKey="reporter"
+        agentLabel={ui("screen.cd855ce7441993")}
+        promptPlaceholder={ui("screen.bf717fa6625805")}
+        modal
+        initialConversationId={finding.report_conversation_id}
+        open={reportChatOpen}
+        onOpenChange={setReportChatOpen}
+      />
+    </>
   );
 }
 

@@ -1,6 +1,7 @@
 "use client";
-
 import * as React from "react";
+
+import { useSearchParams } from "next/navigation";
 
 import {
   BuildingIcon,
@@ -19,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { IntelligencePanel } from "@/components/intelligence-panel";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
   AlertDialog,
@@ -58,17 +60,11 @@ import {
 } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useQueryState } from "@/hooks/use-query-state";
-import { t } from "@/i18n";
+import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
-import { httpHref } from "@/lib/http-href";
-import { httpStatusTone } from "@/lib/status";
 import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useActiveCompanyID } from "@/stores/company/company-store";
-
-import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 const METHOD_COLOR: Record<string, string> = {
   GET: "bg-emerald-100 text-emerald-700",
@@ -94,71 +90,97 @@ function MethodBadge({ method }: { method: string }) {
   );
 }
 
+function statusTone(code: number) {
+  if (code >= 500) return "text-red-500";
+  if (code >= 400) return "text-amber-500";
+  if (code >= 300) return "text-blue-500";
+  if (code >= 200) return "text-emerald-500";
+  return "text-muted-foreground";
+}
+
 const PAGE_SIZES = [25, 50, 100, 200];
 
-const TABS: { key: string; label: string; icon: LucideIcon }[] = [
-  { key: "company", label: t("Companies"), icon: BuildingIcon },
-  { key: "root_domain", label: t("Root domains"), icon: GlobeIcon },
+const TABS = (ui: UITranslate): { key: string; label: string; icon: LucideIcon }[] => [
+  { key: "company", label: ui("screen.409d0719010a46"), icon: BuildingIcon },
+  { key: "root_domain", label: ui("screen.bc208f697acff9"), icon: GlobeIcon },
   { key: "ip", label: "IP", icon: NetworkIcon },
-  { key: "subdomain", label: t("Subdomains"), icon: GlobeIcon },
-  { key: "app", label: t("Apps"), icon: SmartphoneIcon },
-  { key: "service", label: t("Services"), icon: LayoutTemplateIcon },
-  { key: "endpoint", label: t("Endpoints"), icon: LinkIcon },
+  { key: "subdomain", label: ui("screen.4b4788120c34db"), icon: GlobeIcon },
+  { key: "app", label: ui("screen.63c73c4730f447"), icon: SmartphoneIcon },
+  { key: "service", label: ui("screen.ec309ab207ef7f"), icon: LayoutTemplateIcon },
+  { key: "endpoint", label: ui("screen.c80d519245a7e8"), icon: LinkIcon },
 ];
-const TAB_KEYS = TABS.map((item) => item.key);
 
-export default function AssetsPage() {
-  // The sidebar's company switcher narrows the data tabs to that company.
-  const companyId = useActiveCompanyID();
-  const [urlTab, setUrlTab] = useQueryState("tab", "company", TAB_KEYS);
-  const [state, dispatch] = React.useReducer(assetsPageReducer, urlTab, (initialTab) => ({
-    ...initialAssetsPageState,
-    filters: { ...initialAssetsPageState.filters, tab: initialTab },
-  }));
+function AssetsContent() {
+  const { ui, liveUI } = useUITranslation();
+
+  const searchParams = useSearchParams();
+  const requestedAsset = searchParams.get("asset") ?? "";
+  const [assetTarget, setAssetTarget] = React.useState<{ id: number; type: string }>();
+  const [assetTargetError, setAssetTargetError] = React.useState("");
   React.useEffect(() => {
-    dispatch({ type: "tabChanged", tab: urlTab });
-  }, [urlTab]);
-  const tab = urlTab;
-  const { query } = state.filters;
-  const { page, size } = state.pagination;
-  const { items: rows, total, loading, loaded } = state.list;
-  const { rowsTab, dslError, refreshKey } = state.listInfo;
-  const { companies, counts } = state.meta;
+    let alive = true;
+    setAssetTarget(undefined);
+    setAssetTargetError("");
+    if (!/^[1-9]\d*$/.test(requestedAsset)) return;
+    api
+      .searchAssets(`id==${requestedAsset}`, "", 1)
+      .then((r) => {
+        if (!alive) return;
+        const asset = r.assets[0];
+        if (!asset) {
+          setAssetTargetError(liveUI("screen.b125c86819e4a9", { v0: requestedAsset }));
+          return;
+        }
+        setAssetTarget({ id: asset.id, type: asset.type });
+        setTab(asset.type);
+        setPage(0);
+        setIntelligenceAsset(null);
+      })
+      .catch((e) => {
+        if (alive) setAssetTargetError((e as Error).message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [requestedAsset, liveUI]);
+  const [intelligenceAsset, setIntelligenceAsset] = React.useState<number | null>(null);
+  const [rows, setRows] = React.useState<Asset[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [companies, setCompanies] = React.useState<Company[]>([]);
+  const [counts, setCounts] = React.useState<Record<string, number>>({});
+  const [tab, setTab] = React.useState("company");
+  const [query, setQuery] = React.useState("");
+  const [loaded, setLoaded] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const [page, setPage] = React.useState(0);
+  const [size, setSize] = React.useState(50);
+  const [dslError, setDslError] = React.useState("");
+  const [refreshKey, setRefreshKey] = React.useState(0);
   const assetsRequestRef = React.useRef(0);
+  const [rowsTab, setRowsTab] = React.useState("");
 
   // asset selection & delete
-  const selected = state.selection;
-  const { ids: deleteIds, open: deleteOpen, deleting } = state.assetDelete;
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const [deleteIds, setDeleteIds] = React.useState<number[]>([]);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
 
   // company delete
-  const {
-    target: companyDeleteTarget,
-    deleteAssets: companyDeleteAssets,
-    deleting: companyDeleting,
-  } = state.companyDelete;
-
-  // Stable callbacks with the setter signatures the children expect.
-  const setQuery = React.useCallback((q: string) => dispatch({ type: "queryChanged", query: q }), []);
-  const setPage = React.useCallback(
-    (p: React.SetStateAction<number>) => dispatch({ type: "pageChanged", page: p }),
-    [],
-  );
-  const setSize = React.useCallback(
-    (n: React.SetStateAction<number>) => dispatch({ type: "pageSizeChanged", size: n }),
-    [],
-  );
+  const [companyDeleteTarget, setCompanyDeleteTarget] = React.useState<Company | null>(null);
+  const [companyDeleteAssets, setCompanyDeleteAssets] = React.useState(false);
+  const [companyDeleting, setCompanyDeleting] = React.useState(false);
 
   // Companies + per-type counts (tab badges) — loaded on demand, no background polling.
   const loadMeta = React.useCallback(() => {
     api
       .companies()
-      .then((c) => dispatch({ type: "companiesLoaded", companies: c }))
+      .then(setCompanies)
       .catch(() => {
         /* Keep the last successful company snapshot on a transient failure. */
       });
     api
       .assetCounts()
-      .then((c) => dispatch({ type: "countsLoaded", counts: c }))
+      .then(setCounts)
       .catch(() => {
         /* Keep the last successful counters on a transient failure. */
       });
@@ -167,50 +189,73 @@ export default function AssetsPage() {
   // Manual refresh: reload counts/companies and re-fetch the current page.
   const refresh = React.useCallback(() => {
     loadMeta();
-    dispatch({ type: "refreshRequested" });
+    setRefreshKey((k) => k + 1);
+    setSelected(new Set());
   }, [loadMeta]);
 
   const toggleSelect = (id: number) => {
-    dispatch({ type: "selection/toggled", id });
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
   const toggleSelectAll = (ids: number[]) => {
-    dispatch({ type: "pageRowsToggled", ids });
+    setSelected((prev) => {
+      const allSelected = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      if (allSelected) {
+        ids.forEach((id) => {
+          next.delete(id);
+        });
+      } else {
+        ids.forEach((id) => {
+          next.add(id);
+        });
+      }
+      return next;
+    });
   };
 
   const openDelete = (ids: number[]) => {
-    dispatch({ type: "assetDeleteChanged", patch: { ids, open: true } });
+    setDeleteIds(ids);
+    setDeleteOpen(true);
   };
 
   const confirmDelete = async () => {
-    dispatch({ type: "assetDeleteStarted" });
+    setDeleting(true);
     try {
       const res = await api.deleteAssets(deleteIds);
-      toast.success(t("Deleted {count} assets", { count: res.deleted }));
-      dispatch({ type: "selection/cleared" });
+      toast.success(ui("screen.1761c4798e77c2", { v0: res.deleted }));
+      setSelected(new Set());
       refresh();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error(ui("screen.0580fcee37e020") + String((e as Error)?.message ?? e));
     } finally {
-      dispatch({ type: "assetDeleteFinished" });
+      setDeleting(false);
+      setDeleteOpen(false);
     }
   };
 
   const confirmDeleteCompany = async () => {
     if (!companyDeleteTarget) return;
-    dispatch({ type: "companyDeleteStarted" });
+    setCompanyDeleting(true);
     try {
       const res = await api.deleteCompany(companyDeleteTarget.id, companyDeleteAssets);
       const msg =
         companyDeleteAssets && res.assets_deleted > 0
-          ? t("Company deleted, along with {count} assets", { count: res.assets_deleted })
-          : t("Company deleted");
+          ? ui("screen.7ec8de519162d6", { v0: res.assets_deleted })
+          : ui("screen.525e545e0d0e2c");
       toast.success(msg);
       refresh();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error(ui("screen.0580fcee37e020") + String((e as Error)?.message ?? e));
     } finally {
-      dispatch({ type: "companyDeleteFinished" });
+      setCompanyDeleting(false);
+      setCompanyDeleteTarget(null);
+      setCompanyDeleteAssets(false);
     }
   };
 
@@ -218,10 +263,20 @@ export default function AssetsPage() {
     loadMeta();
   }, [loadMeta]);
 
-  // Switching tabs resets query + page + selection, and tab, size and query changes reset the page,
-  // inside the reducer. The company switcher lives outside it, so its page reset stays here.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a company change intentionally resets server pagination.
-  React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId]);
+  // Reset query + page + selection when switching tabs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tab changes intentionally reset tab-local controls.
+  React.useEffect(() => {
+    setQuery(assetTarget?.type === tab ? `id==${assetTarget.id}` : "");
+    setDslError("");
+    setSelected(new Set());
+    setRows([]);
+    setRowsTab("");
+    setTotal(0);
+    setLoaded(false);
+  }, [tab, assetTarget]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these controls intentionally reset server pagination.
+  React.useEffect(() => setPage(0), [tab, size, query]);
 
   const dslMode = query.trim() !== "";
 
@@ -231,21 +286,26 @@ export default function AssetsPage() {
     if (tab === "company") return;
     const request = ++assetsRequestRef.current;
     const dsl = query.trim();
-    dispatch({ type: "list/loadStarted" });
+    setLoading(true);
     const offset = page * size;
     const run = async () => {
       try {
-        const r = dsl
-          ? await api.searchAssets(dsl, tab, size, offset, companyId)
-          : await api.assets(tab, size, offset, companyId);
+        const r = dsl ? await api.searchAssets(dsl, tab, size, offset) : await api.assets(tab, size, offset);
         if (assetsRequestRef.current !== request) return;
-        dispatch({ type: "listLoaded", tab, rows: r.assets, total: r.total });
+        setRows(r.assets);
+        setRowsTab(tab);
+        setTotal(r.total);
+        setDslError("");
       } catch (e) {
         if (assetsRequestRef.current !== request) return;
-        dispatch({ type: "listLoadFailed", tab, error: String((e as Error)?.message ?? e) });
+        setDslError(String((e as Error)?.message ?? e));
+        setRows([]);
+        setRowsTab(tab);
+        setTotal(0);
       } finally {
         if (assetsRequestRef.current === request) {
-          dispatch({ type: "list/loadFinished" });
+          setLoading(false);
+          setLoaded(true);
         }
       }
     };
@@ -254,13 +314,13 @@ export default function AssetsPage() {
       clearTimeout(tid);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [tab, page, size, query, refreshKey, companyId]);
+  }, [tab, page, size, query, refreshKey]);
 
   React.useEffect(() => {
     if (tab === "company") return;
     const lastPage = Math.max(0, Math.ceil(total / size) - 1);
     if (page > lastPage) setPage(lastPage);
-  }, [page, size, tab, total, setPage]);
+  }, [page, size, tab, total]);
 
   const companyById = React.useMemo(() => {
     const m = new Map<number, string>();
@@ -290,37 +350,72 @@ export default function AssetsPage() {
 
   return (
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-4">
+      {assetTargetError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {assetTargetError}
+        </p>
+      ) : null}
+      <Dialog
+        open={intelligenceAsset !== null}
+        onOpenChange={(open) => {
+          if (!open) setIntelligenceAsset(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-5xl">
+          <DialogHeader>
+            <DialogTitle>
+              {ui("screen.3fce7d9a221714")}
+              {intelligenceAsset} {ui("screen.15ec2ed14acbcf")}
+            </DialogTitle>
+            <DialogDescription>{ui("screen.7040a4dc910e39")}</DialogDescription>
+          </DialogHeader>
+          {intelligenceAsset !== null ? (
+            <IntelligencePanel
+              key={intelligenceAsset}
+              scope="assets"
+              scopeId={String(intelligenceAsset)}
+              onNavigate={() => setIntelligenceAsset(null)}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Assets")}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{ui("screen.5f45bb826b168f")}</h1>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {t("{count} assets in total", { count: totalAssets })}
+          <span className="text-sm text-muted-foreground">
+            {ui("screen.76e547a8fa5463")}
+            <span className="tabular-nums">{totalAssets}</span> {ui("screen.a5670ed30b06da")}
           </span>
+          {tab !== "company" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={selected.size !== 1}
+              title={ui("screen.22f9f277d1232f")}
+              onClick={() => setIntelligenceAsset(Array.from(selected)[0])}
+            >
+              {ui("screen.66f5c497a338d1")}
+            </Button>
+          ) : null}
           {selected.size > 0 && (
             <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected) as number[])}>
-              <Trash2Icon className="size-3.5" /> {t("Delete selected ({count})", { count: selected.size })}
+              <Trash2Icon className="size-3.5" /> {ui("screen.4f879b6a4b1d4e")}
+              {selected.size})
             </Button>
           )}
           <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> {t("Refresh")}
+            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> {ui("screen.aee88743413144")}
           </Button>
           <CompanyDialog onSaved={refresh} />
         </div>
       </div>
 
-      <Tabs
-        value={tab}
-        onValueChange={(v) => {
-          setUrlTab(v);
-          dispatch({ type: "tabChanged", tab: v });
-        }}
-        className="flex min-h-0 flex-1 flex-col gap-4"
-      >
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4">
         <div className="overflow-x-auto overflow-y-hidden">
           <TabsList variant="default">
-            {TABS.map((t) => (
+            {TABS(ui).map((t) => (
               <TabsTrigger key={t.key} value={t.key}>
                 <t.icon className="size-3.5" />
                 {t.label}
@@ -330,17 +425,17 @@ export default function AssetsPage() {
           </TabsList>
         </div>
 
-        {/* Companies */}
+        {/* 企业 */}
         <TabsContent value="company" className="mt-0 flex min-h-0 flex-1 flex-col">
           <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
             <div className="min-h-0 flex-1 overflow-auto">
               <Table>
                 <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
-                    <TableHead>{t("Company")}</TableHead>
-                    <TableHead className="w-24 text-right">{t("Assets")}</TableHead>
-                    <TableHead>{t("Asset scope")}</TableHead>
-                    <TableHead className="w-36 text-right">{t("Actions")}</TableHead>
+                    <TableHead>{ui("screen.409d0719010a46")}</TableHead>
+                    <TableHead className="w-24 text-right">{ui("screen.ae4728f0882849")}</TableHead>
+                    <TableHead>{ui("screen.c3f497207f2e9c")}</TableHead>
+                    <TableHead className="w-36 text-right">{ui("screen.ed31fbb483ee1b")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -363,7 +458,7 @@ export default function AssetsPage() {
                             ))}
                           </div>
                         ) : (
-                          <span className="text-xs text-muted-foreground">{t("No scope set")}</span>
+                          <span className="text-xs text-muted-foreground">{ui("screen.8d66a21a659363")}</span>
                         )}
                       </TableCell>
                       <TableCell className="text-right">
@@ -375,9 +470,10 @@ export default function AssetsPage() {
                             size="icon"
                             className="size-7 text-muted-foreground hover:text-destructive"
                             onClick={() => {
-                              dispatch({ type: "companyDeleteRequested", company: c });
+                              setCompanyDeleteTarget(c);
+                              setCompanyDeleteAssets(false);
                             }}
-                            aria-label={t("Delete company {name}", { name: c.name })}
+                            aria-label={ui("screen.c36a45833ff362", { v0: c.name })}
                           >
                             <Trash2Icon className="size-3.5" />
                           </Button>
@@ -388,9 +484,7 @@ export default function AssetsPage() {
                   {companies.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
-                        {t(
-                          'No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the system will automatically claim matching assets.',
-                        )}
+                        {ui("screen.1b38865e529a92")}
                       </TableCell>
                     </TableRow>
                   )}
@@ -400,11 +494,11 @@ export default function AssetsPage() {
           </Card>
         </TabsContent>
 
-        {/* Root domains */}
+        {/* 根域名 */}
         <TabsContent value="root_domain" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Domain", "ICP filing", "Company", ""]}
+            cols={["", ui("screen.222952431147e5"), ui("screen.b49f6a22e68943"), ui("screen.04423e6cdc8b75"), ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -423,7 +517,9 @@ export default function AssetsPage() {
                 <TableCell className="font-mono text-xs font-medium">{a.domain}</TableCell>
                 <TableCell className="text-xs">{a.icp || "—"}</TableCell>
                 <TableCell className="text-xs">
-                  {companyName(a.company_id) || <span className="text-muted-foreground">{t("Unassigned")}</span>}
+                  {companyName(a.company_id) || (
+                    <span className="text-muted-foreground">{ui("screen.96181a00e02657")}</span>
+                  )}
                 </TableCell>
                 <TableCell className="w-8 pl-0">
                   <Button
@@ -431,7 +527,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.domain || a.id })}
+                    aria-label={ui("screen.2bf7036e5e76dc", { v0: a.domain || a.id })}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -445,7 +541,7 @@ export default function AssetsPage() {
         <TabsContent value="ip" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "IP", "C-segment", "Bound domains", "Open ports", ""]}
+            cols={["", "IP", ui("screen.ace9cc9aa062fe"), ui("screen.dd799f925f944f"), ui("screen.b4de56b75bf521"), ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -478,7 +574,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.ip || a.id })}
+                    aria-label={ui("screen.2bf7036e5e76dc", { v0: a.ip || a.id })}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -488,11 +584,18 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Subdomains */}
+        {/* 子域名 */}
         <TabsContent value="subdomain" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Domain", "Root domain", "Record type", "Record value", ""]}
+            cols={[
+              "",
+              ui("screen.222952431147e5"),
+              ui("screen.bc208f697acff9"),
+              ui("screen.d45e6a43ac7291"),
+              ui("screen.5632a6a4e5429f"),
+              "",
+            ]}
             loaded={loaded}
             total={total}
             page={page}
@@ -520,7 +623,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.domain || a.id })}
+                    aria-label={ui("screen.2bf7036e5e76dc", { v0: a.domain || a.id })}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -530,11 +633,18 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Apps */}
+        {/* 应用 */}
         <TabsContent value="app" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "App name", "Bundle ID", "Category", "ICP filing", ""]}
+            cols={[
+              "",
+              ui("screen.c131777b2f3467"),
+              "Bundle ID",
+              ui("screen.515559957fd3ac"),
+              ui("screen.b49f6a22e68943"),
+              "",
+            ]}
             loaded={loaded}
             total={total}
             page={page}
@@ -560,7 +670,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.app_name || a.id })}
+                    aria-label={ui("screen.2bf7036e5e76dc", { v0: a.app_name || a.id })}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -570,11 +680,22 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Services */}
+        {/* 服务 */}
         <TabsContent value="service" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Service", "Domain", "IP", "Port", "Status", "Title", "Fingerprint", "Auth", ""]}
+            cols={[
+              "",
+              ui("screen.ec309ab207ef7f"),
+              ui("screen.222952431147e5"),
+              "IP",
+              ui("screen.e71ac32b544b0e"),
+              ui("screen.06f7d73412128f"),
+              ui("screen.c3405f8c7d9d39"),
+              ui("screen.0d6a14a9ab254e"),
+              ui("screen.d2d648bd1c94b7"),
+              "",
+            ]}
             loaded={loaded}
             total={total}
             page={page}
@@ -589,11 +710,10 @@ export default function AssetsPage() {
               const isHttp = a.service_type === "http";
               const svc = a.service_name || (isHttp ? "http" : "") || a.service_type || "";
               let domainCell: React.ReactNode = "—";
-              const href = isHttp ? httpHref(a.url) : undefined;
-              if (href) {
+              if (isHttp && a.url) {
                 domainCell = (
                   <a
-                    href={href}
+                    href={a.url}
                     target="_blank"
                     rel="noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
@@ -601,8 +721,8 @@ export default function AssetsPage() {
                     {a.domain || a.url}
                   </a>
                 );
-              } else if (a.domain || a.url) {
-                domainCell = a.domain || a.url;
+              } else if (a.domain) {
+                domainCell = a.domain;
               }
               return (
                 <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
@@ -621,9 +741,7 @@ export default function AssetsPage() {
                   <TableCell className="font-mono text-xs tabular-nums">{a.port || "—"}</TableCell>
                   <TableCell>
                     {a.status_code != null ? (
-                      <span
-                        className={cn("font-mono text-xs font-semibold tabular-nums", httpStatusTone(a.status_code))}
-                      >
+                      <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(a.status_code))}>
                         {a.status_code}
                       </span>
                     ) : (
@@ -642,7 +760,7 @@ export default function AssetsPage() {
                     ) : (
                       (a.auth ?? []).map((authItem, i) => {
                         const item = authItem as Record<string, string>;
-                        const label = item.type || item.username || t("Auth");
+                        const label = item.type || item.username || ui("screen.d2d648bd1c94b7");
                         return (
                           <span key={i} className="inline-flex items-center gap-1 text-[11px]">
                             <KeyRoundIcon className="size-3 text-muted-foreground" />
@@ -658,7 +776,7 @@ export default function AssetsPage() {
                       size="icon"
                       className="size-7 text-muted-foreground hover:text-destructive"
                       onClick={() => openDelete([a.id])}
-                      aria-label={t("Delete asset {name}", { name: a.url || a.id })}
+                      aria-label={ui("screen.2bf7036e5e76dc", { v0: a.url || a.id })}
                     >
                       <Trash2Icon className="size-3.5" />
                     </Button>
@@ -669,11 +787,11 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Endpoints */}
+        {/* 接口 */}
         <TabsContent value="endpoint" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Method", "Full URL", "Params", ""]}
+            cols={["", ui("screen.22b9f0b6621280"), ui("screen.cfd721ac9e2819"), ui("screen.9634fb0832be62"), ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -710,7 +828,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.url || a.id })}
+                    aria-label={ui("screen.2bf7036e5e76dc", { v0: a.url || a.id })}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -721,18 +839,17 @@ export default function AssetsPage() {
         </TabsContent>
       </Tabs>
 
-      <AlertDialog open={deleteOpen} onOpenChange={(open) => dispatch({ type: "assetDeleteChanged", patch: { open } })}>
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("Confirm delete")}</AlertDialogTitle>
+            <AlertDialogTitle>{ui("screen.a3ea3c17b401bd")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("This will permanently delete {count} asset records. This action cannot be undone.", {
-                count: deleteIds.length,
-              })}
+              {ui("screen.cf89e2d397024a")}
+              <span className="font-semibold tabular-nums">{deleteIds.length}</span> {ui("screen.49a6675fda9172")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{ui("screen.2cd0f3be8738a8")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
@@ -741,7 +858,7 @@ export default function AssetsPage() {
               disabled={deleting}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {deleting ? t("Deleting…") : t("Confirm delete")}
+              {deleting ? ui("screen.5e8e7af57abbcb") : ui("screen.a3ea3c17b401bd")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -751,22 +868,20 @@ export default function AssetsPage() {
         open={!!companyDeleteTarget}
         onOpenChange={(o) => {
           if (!o) {
-            dispatch({ type: "companyDeleteDismissed" });
+            setCompanyDeleteTarget(null);
+            setCompanyDeleteAssets(false);
           }
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t("Delete company · {name}", { name: companyDeleteTarget?.name ?? "" })}
+              {ui("screen.06a9a4ee83c2ec")}
+              {companyDeleteTarget?.name}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-3">
-                <p>
-                  {t(
-                    "This will permanently delete the company and its asset scope configuration. This action cannot be undone.",
-                  )}
-                </p>
+                <p>{ui("screen.3f76f4b32468a9")}</p>
                 <label
                   htmlFor="delete-assets-opt"
                   className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
@@ -774,20 +889,18 @@ export default function AssetsPage() {
                   <Checkbox
                     id="delete-assets-opt"
                     checked={companyDeleteAssets}
-                    onCheckedChange={(v) => dispatch({ type: "companyDeleteAssetsChanged", deleteAssets: !!v })}
+                    onCheckedChange={(v) => setCompanyDeleteAssets(!!v)}
                   />
                   <span className="text-sm leading-snug">
-                    {t("Also delete all assets under this company")}
-                    <span className="block text-xs text-muted-foreground">
-                      {t("Leave unchecked to keep the assets and only remove the ownership")}
-                    </span>
+                    {ui("screen.b742a8330d8adc")}
+                    <span className="block text-xs text-muted-foreground">{ui("screen.0f7eabb425f308")}</span>
                   </span>
                 </label>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={companyDeleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={companyDeleting}>{ui("screen.2cd0f3be8738a8")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
@@ -796,7 +909,7 @@ export default function AssetsPage() {
               disabled={companyDeleting}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {companyDeleting ? t("Deleting…") : t("Confirm delete")}
+              {companyDeleting ? ui("screen.5e8e7af57abbcb") : ui("screen.a3ea3c17b401bd")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -830,6 +943,8 @@ function AssetCard({
   onToggleAll?: (ids: number[]) => void;
   children: React.ReactNode;
 }) {
+  const { ui } = useUITranslation();
+
   const childRows = React.Children.toArray(children);
   const pageCount = Math.max(1, Math.ceil(total / size));
   const start = total === 0 ? 0 : page * size + 1;
@@ -854,7 +969,7 @@ function AssetCard({
                     />
                   </TableHead>
                 ) : (
-                  <TableHead key={c + i}>{c && t(c)}</TableHead>
+                  <TableHead key={c + i}>{c}</TableHead>
                 ),
               )}
             </TableRow>
@@ -865,7 +980,7 @@ function AssetCard({
             ) : (
               <TableRow>
                 <TableCell colSpan={cols.length} className="py-12 text-center text-sm text-muted-foreground">
-                  {loaded ? t("No data.") : t("Loading…")}
+                  {loaded ? ui("screen.ef3763ae265043") : ui("screen.4927a53bcc886a")}
                 </TableCell>
               </TableRow>
             )}
@@ -882,7 +997,7 @@ function AssetCard({
               <SelectGroup>
                 {PAGE_SIZES.map((n) => (
                   <SelectItem key={n} value={String(n)}>
-                    {t("{count} / page", { count: n })}
+                    {n} {ui("screen.785e3cd53901f4")}
                   </SelectItem>
                 ))}
               </SelectGroup>
@@ -946,8 +1061,8 @@ function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
   );
 }
 
-// Warnings from the backend describe pre-existing data problems (not errors in the submitted lines); the save itself
-// already succeeded. Show them longer because the user must fix specific assets — a glance at the title is not enough.
+// 后端返回的 warnings 说的是既有数据问题（不是本次提交的行有错），保存本身已经
+// 成功。给更长的停留时间，因为它需要用户去处理具体的资产，扫一眼标题不够。
 function showScopeWarnings(warnings?: string[]) {
   for (const warning of warnings ?? []) {
     toast.warning(warning, { duration: 15000 });
@@ -966,8 +1081,10 @@ function savedScopeText(company: Company): string {
     .join("\n");
 }
 
-// Creating a company uses the same right-side drawer as tasks and LLM editing.
+// 新增企业使用与任务、LLM 编辑一致的右侧抽屉。
 function CompanyDialog({ onSaved }: { onSaved: () => void }) {
+  const { ui } = useUITranslation();
+
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [scopeText, setScopeText] = React.useState("");
@@ -982,11 +1099,11 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
 
   const submit = async () => {
     if (!name.trim()) {
-      toast.error(t("Please enter a company name"));
+      toast.error(ui("screen.04c47542433fac"));
       return;
     }
     if (parsedScope.errors.length > 0) {
-      toast.error(t("Please fix the invalid asset scope"));
+      toast.error(ui("screen.031baaffb78d07"));
       return;
     }
     setBusy(true);
@@ -994,15 +1111,14 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       const res = await api.createCompany(name.trim(), parsedScope.rules);
       const added = res.scope_added ?? 0;
       const invalid = res.scope_invalid ?? 0;
-      if (invalid > 0)
-        toast.warning(t("Company created, {added} scopes added; {invalid} invalid lines", { added, invalid }));
-      else toast.success(t("Company created, {added} scopes added", { added }));
+      if (invalid > 0) toast.warning(ui("screen.2802702c973642", { v0: added, v1: invalid }));
+      else toast.success(ui("screen.f18ce3be548c06", { v0: added }));
       setOpen(false);
       onSaved();
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
-      if (/:\s*409$/.test(msg)) toast.error(t("Company already exists; try a different name"));
-      else toast.error(t("Save failed: {error}", { error: msg }));
+      if (/:\s*409$/.test(msg)) toast.error(ui("screen.55d0e12adaef50"));
+      else toast.error(ui("screen.20e1b0f2590bc7", { v0: msg }));
     } finally {
       setBusy(false);
     }
@@ -1012,25 +1128,21 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <Button size="sm">
-          <BuildingIcon data-icon="inline-start" /> {t("Add company")}
+          <BuildingIcon data-icon="inline-start" /> {ui("screen.926e2875424e77")}
         </Button>
       </SheetTrigger>
       <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[520px]! sm:max-w-[520px]!">
         <SheetHeader className="border-b p-6">
-          <SheetTitle>{t("Add company")}</SheetTitle>
-          <SheetDescription>
-            {t(
-              "Configure the company and its asset scope. Keywords only serve as agent hints and do not automatically assign assets.",
-            )}
-          </SheetDescription>
+          <SheetTitle>{ui("screen.926e2875424e77")}</SheetTitle>
+          <SheetDescription>{ui("screen.087da716915bc9")}</SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto p-6">
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="cn-name">{t("Company name")}</FieldLabel>
+              <FieldLabel htmlFor="cn-name">{ui("screen.69211530fe250a")}</FieldLabel>
               <Input
                 id="cn-name"
-                placeholder={t("e.g. Acme Corp (name must be unique)")}
+                placeholder={ui("screen.edc6705d84153c")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -1040,10 +1152,10 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
         </div>
         <SheetFooter className="flex-row justify-end gap-2 border-t p-4">
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
+            {ui("screen.2cd0f3be8738a8")}
           </Button>
           <Button onClick={submit} disabled={busy || !name.trim() || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Save")}
+            {busy ? ui("screen.ff509c9ba052a2") : ui("screen.a3030bf8f16dc6")}
           </Button>
         </SheetFooter>
       </SheetContent>
@@ -1051,8 +1163,10 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-// Edit (overwrite) asset scope dialog
+// 编辑（覆盖）资产范围弹窗
 function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const { ui } = useUITranslation();
+
   const [open, setOpen] = React.useState(false);
   const [scopeText, setScopeText] = React.useState("");
   const [reason, setReason] = React.useState("");
@@ -1071,20 +1185,20 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
 
   const submit = async () => {
     if (parsedScope.errors.length > 0) {
-      toast.error(t("Please fix the invalid asset scope"));
+      toast.error(ui("screen.031baaffb78d07"));
       return;
     }
     setBusy(true);
     try {
       const res = await api.updateCompanyScope(company.id, parsedScope.rules, reason);
       const errCount = res.invalid ?? 0;
-      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
-      else toast.success(t("Scope updated, {count} entries in total", { count: res.added }));
+      if (errCount > 0) toast.warning(ui("screen.da721b3eee9ce1", { v0: errCount }));
+      else toast.success(ui("screen.123e089ef2fa0a", { v0: res.added }));
       showScopeWarnings(res.warnings);
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error(ui("screen.20e1b0f2590bc7", { v0: String((e as Error)?.message ?? e) }));
     } finally {
       setBusy(false);
     }
@@ -1094,17 +1208,16 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="h-7">
-          {t("Edit")}
+          {ui("screen.051836569928a9")}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("Edit asset scope · {name}", { name: company.name })}</DialogTitle>
-          <DialogDescription>
-            {t(
-              "Saving replaces all existing scopes. ICP matches assets exactly; company keywords only serve as agent hints.",
-            )}
-          </DialogDescription>
+          <DialogTitle>
+            {ui("screen.db6fafa66f2df7")}
+            {company.name}
+          </DialogTitle>
+          <DialogDescription>{ui("screen.514634cb134223")}</DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-2">
           <ScopeTextEditor
@@ -1114,10 +1227,10 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
             parsed={parsedScope}
           />
           <Field>
-            <FieldLabel htmlFor="es-reason">{t("Attribution basis (optional)")}</FieldLabel>
+            <FieldLabel htmlFor="es-reason">{ui("screen.6f74197f3bdddf")}</FieldLabel>
             <Input
               id="es-reason"
-              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              placeholder={ui("screen.f3f53abf207e35")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
@@ -1125,10 +1238,10 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
         </FieldGroup>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
+            {ui("screen.2cd0f3be8738a8")}
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Overwrite save")}
+            {busy ? ui("screen.ff509c9ba052a2") : ui("screen.f72279f15f551c")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1136,8 +1249,10 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
   );
 }
 
-// Append asset scope dialog
+// 追加资产范围弹窗
 function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const { ui } = useUITranslation();
+
   const [open, setOpen] = React.useState(false);
   const [scopeText, setScopeText] = React.useState("");
   const [reason, setReason] = React.useState("");
@@ -1152,24 +1267,24 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
 
   const submit = async () => {
     if (parsedScope.rules.length === 0) {
-      toast.error(t("Please enter the scopes to append"));
+      toast.error(ui("screen.e71265f94553c7"));
       return;
     }
     if (parsedScope.errors.length > 0) {
-      toast.error(t("Please fix the invalid asset scope"));
+      toast.error(ui("screen.031baaffb78d07"));
       return;
     }
     setBusy(true);
     try {
       const res = await api.addCompanyScope(company.id, parsedScope.rules, reason);
       const errCount = res.invalid ?? 0;
-      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
-      else toast.success(t("Appended {count} scopes", { count: res.added }));
+      if (errCount > 0) toast.warning(ui("screen.da721b3eee9ce1", { v0: errCount }));
+      else toast.success(ui("screen.5a718e3167fc5a", { v0: res.added }));
       showScopeWarnings(res.warnings);
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error(ui("screen.20e1b0f2590bc7", { v0: String((e as Error)?.message ?? e) }));
     } finally {
       setBusy(false);
     }
@@ -1179,17 +1294,16 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="h-7">
-          {t("Append")}
+          {ui("screen.d91017c932b5fc")}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("Append asset scope · {name}", { name: company.name })}</DialogTitle>
-          <DialogDescription>
-            {t(
-              "New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as agent hints.",
-            )}
-          </DialogDescription>
+          <DialogTitle>
+            {ui("screen.3653428c258c3e")}
+            {company.name}
+          </DialogTitle>
+          <DialogDescription>{ui("screen.98412bfb06851c")}</DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-2">
           <ScopeTextEditor
@@ -1199,10 +1313,10 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
             parsed={parsedScope}
           />
           <Field>
-            <FieldLabel htmlFor="as-reason">{t("Attribution basis (optional)")}</FieldLabel>
+            <FieldLabel htmlFor="as-reason">{ui("screen.6f74197f3bdddf")}</FieldLabel>
             <Input
               id="as-reason"
-              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              placeholder={ui("screen.f3f53abf207e35")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
@@ -1210,13 +1324,21 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
         </FieldGroup>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
+            {ui("screen.2cd0f3be8738a8")}
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Append")}
+            {busy ? ui("screen.ff509c9ba052a2") : ui("screen.d91017c932b5fc")}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export default function AssetsPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <AssetsContent />
+    </React.Suspense>
   );
 }
