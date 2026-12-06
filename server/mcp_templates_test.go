@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/db"
 )
 
 // 模板库：清单非空、每条模板字段自洽（transport 与对应配置匹配、name 唯一）。

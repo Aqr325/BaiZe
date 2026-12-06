@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Autumn-27/baize/agent/group"
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/agent/group"
+	"github.com/Autumn-27/artex/db"
 )
 
 func iptr(n int64) *int64 { return &n }

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/baize/agent/a2a"
+	"github.com/Autumn-27/artex/agent/a2a"
 )
 
 // a2aReqBody builds a task/send JSON-RPC request with the given card name and

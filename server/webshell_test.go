@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/db"
 )
 
 // webshellTestServer 建一个带 PG 的 server（无 PG skip）。返回 server 与 taskID。

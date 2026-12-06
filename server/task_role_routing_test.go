@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"github.com/Autumn-27/baize/internal/llmrole"
+	"github.com/Autumn-27/artex/internal/llmrole"
 )
 
 // 本文件端到端覆盖「角色路由」的解析全链（无 DB 依赖）：

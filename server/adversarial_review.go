@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/Autumn-27/baize/agent/a2a"
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/agent/a2a"
+	"github.com/Autumn-27/artex/db"
 )
 
 // adversarialExecutor, when set, runs an independent Review Agent (typically over

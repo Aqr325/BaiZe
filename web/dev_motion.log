@@ -1,0 +1,80 @@
+▲ Next.js 16.2.9 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://192.168.170.1:3000
+✓ Ready in 429ms
+
+○ Compiling /dashboard ...
+ GET /dashboard 200 in 4.8s (next.js: 4.3s, proxy.ts: 118ms, application-code: 364ms)
+ GET /chat 200 in 2.7s (next.js: 2.5s, proxy.ts: 5ms, application-code: 154ms)
+ HEAD /dashboard 200 in 38ms (next.js: 4ms, proxy.ts: 5ms, application-code: 29ms)
+ HEAD /chat 200 in 32ms (next.js: 3ms, proxy.ts: 5ms, application-code: 24ms)
+ GET /dashboard 200 in 42ms (next.js: 4ms, proxy.ts: 5ms, application-code: 33ms)
+ GET /chat 200 in 71ms (next.js: 10ms, proxy.ts: 5ms, application-code: 56ms)
+ GET /chat 200 in 18ms (next.js: 3ms, proxy.ts: 5ms, application-code: 9ms)
+ GET /chat 200 in 21ms (next.js: 3ms, proxy.ts: 4ms, application-code: 15ms)
+ GET /function/tasks 200 in 2.0s (next.js: 1984ms, proxy.ts: 5ms, application-code: 23ms)
+ GET /system/intercept/approvals 200 in 689ms (next.js: 663ms, proxy.ts: 4ms, application-code: 22ms)
+ GET /system/logs 200 in 401ms (next.js: 376ms, proxy.ts: 5ms, application-code: 20ms)
+ GET /system/intercept/approvals 200 in 26ms (next.js: 3ms, proxy.ts: 4ms, application-code: 19ms)
+ GET /function/sync 200 in 528ms (next.js: 503ms, proxy.ts: 4ms, application-code: 21ms)
+ GET /function/compare 200 in 381ms (next.js: 360ms, proxy.ts: 4ms, application-code: 17ms)
+ GET /function/sync 200 in 22ms (next.js: 3ms, proxy.ts: 4ms, application-code: 15ms)
+ GET /function/compare 200 in 21ms (next.js: 3ms, proxy.ts: 3ms, application-code: 15ms)
+ GET /function/insights 200 in 700ms (next.js: 672ms, proxy.ts: 5ms, application-code: 23ms)
+[browser] The width(-1) and height(-1) of chart should be greater than 0,
+       please check the style of container, or the props width(100%) and height(100%),
+       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
+       height and width.
+[browser] The width(-1) and height(-1) of chart should be greater than 0,
+       please check the style of container, or the props width(100%) and height(100%),
+       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
+       height and width.
+[browser] The width(-1) and height(-1) of chart should be greater than 0,
+       please check the style of container, or the props width(100%) and height(100%),
+       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
+       height and width.
+[browser] The width(-1) and height(-1) of chart should be greater than 0,
+       please check the style of container, or the props width(100%) and height(100%),
+       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
+       height and width.
+[browser] The width(-1) and height(-1) of chart should be greater than 0,
+       please check the style of container, or the props width(100%) and height(100%),
+       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
+       height and width.
+[browser] The width(-1) and height(-1) of chart should be greater than 0,
+       please check the style of container, or the props width(100%) and height(100%),
+       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
+       height and width.
+ GET /function/assets 200 in 1216ms (next.js: 1193ms, proxy.ts: 4ms, application-code: 19ms)
+ GET /function/reports 200 in 403ms (next.js: 382ms, proxy.ts: 4ms, application-code: 17ms)
+ GET /function/assets 200 in 65ms (next.js: 47ms, proxy.ts: 3ms, application-code: 15ms)
+ GET /system/llm 200 in 591ms (next.js: 570ms, proxy.ts: 3ms, application-code: 18ms)
+ GET /system/agents 200 in 888ms (next.js: 866ms, proxy.ts: 5ms, application-code: 17ms)
+ GET /system/mcp 200 in 431ms (next.js: 407ms, proxy.ts: 4ms, application-code: 20ms)
+ GET /dashboard 200 in 45ms (next.js: 3ms, proxy.ts: 3ms, application-code: 39ms)
+ GET /chat 200 in 37ms (next.js: 3ms, proxy.ts: 4ms, application-code: 31ms)
+ HEAD /dashboard 200 in 32ms (next.js: 3ms, proxy.ts: 4ms, application-code: 25ms)
+ HEAD /chat 200 in 28ms (next.js: 3ms, proxy.ts: 3ms, application-code: 23ms)
+ GET /chat 200 in 41ms (next.js: 3ms, proxy.ts: 4ms, application-code: 34ms)
+ GET /dashboard 200 in 50ms (next.js: 5ms, proxy.ts: 5ms, application-code: 41ms)
+ GET /chat 200 in 26ms (next.js: 3ms, proxy.ts: 5ms, application-code: 17ms)
+ GET /system/agents 200 in 24ms (next.js: 3ms, proxy.ts: 4ms, application-code: 17ms)
+ GET /system/mcp 200 in 24ms (next.js: 3ms, proxy.ts: 4ms, application-code: 17ms)
+ GET /system/llm 200 in 24ms (next.js: 4ms, proxy.ts: 3ms, application-code: 17ms)
+ GET /system/obsidian 200 in 454ms (next.js: 423ms, proxy.ts: 4ms, application-code: 27ms)
+ GET /system/intercept/approvals 200 in 36ms (next.js: 4ms, proxy.ts: 9ms, application-code: 22ms)
+✓ Compiled in 309ms
+ GET /dashboard 200 in 294ms (next.js: 73ms, proxy.ts: 51ms, application-code: 170ms)
+ GET /chat 200 in 241ms (next.js: 71ms, proxy.ts: 127ms, application-code: 43ms)
+ GET /system/mcp 200 in 262ms (next.js: 52ms, proxy.ts: 3ms, application-code: 207ms)
+ HEAD /system/mcp 200 in 44ms (next.js: 3ms, proxy.ts: 5ms, application-code: 36ms)
+ GET /system/mcp 200 in 48ms (next.js: 4ms, proxy.ts: 5ms, application-code: 40ms)
+ GET /system/intercept/approvals 200 in 409ms (next.js: 103ms, proxy.ts: 9ms, application-code: 297ms)
+ GET /system/mcp 200 in 29ms (next.js: 4ms, proxy.ts: 9ms, application-code: 16ms)
+ GET /function/groups 200 in 460ms (next.js: 436ms, proxy.ts: 4ms, application-code: 20ms)
+ GET /function/subagents 200 in 600ms (next.js: 572ms, proxy.ts: 7ms, application-code: 21ms)
+ GET /function/reports 200 in 152ms (next.js: 79ms, proxy.ts: 4ms, application-code: 70ms)
+ GET /function/commands 200 in 683ms (next.js: 660ms, proxy.ts: 5ms, application-code: 18ms)
+ GET /dashboard 200 in 23ms (next.js: 4ms, proxy.ts: 4ms, application-code: 15ms)
+ GET /chat 200 in 38ms (next.js: 5ms, proxy.ts: 6ms, application-code: 28ms)
+ GET /system/agents 200 in 107ms (next.js: 76ms, proxy.ts: 3ms, application-code: 28ms)

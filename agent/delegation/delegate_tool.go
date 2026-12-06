@@ -13,7 +13,7 @@ import (
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 
-	"github.com/Autumn-27/baize/internal/contextpack"
+	"github.com/Autumn-27/artex/internal/contextpack"
 )
 
 // ContextBudgetEnv overrides the per-task context token budget in tokens.

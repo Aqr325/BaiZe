@@ -5,9 +5,8 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { ChevronRight, MailIcon, PlusCircleIcon } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
@@ -29,7 +28,9 @@ import {
   SidebarMenuSubItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
 import { cn } from "@/lib/utils";
 import type {
   NavBadge,
@@ -87,7 +88,7 @@ function hasSubItems(item: NavMainItem): item is NavMainParentItem {
 
 export function NavMain({ items }: NavMainProps) {
   const rawPath = usePathname();
-  // 路由段含中文，pathname 可能是百分号编码，解码后再与导航 url 比较，保证高亮命中。
+  // Route segments contain Chinese, so the pathname may be percent-encoded; decode it before comparing against nav urls so highlighting hits.
   const path = (() => {
     try {
       return decodeURIComponent(rawPath);
@@ -177,10 +178,10 @@ function InterceptPendingBadge() {
       }
     }
     void poll();
-    const t = setInterval(poll, 5000);
+    const stopPolling = setVisibleInterval(poll, 5000);
     return () => {
       live = false;
-      clearInterval(t);
+      stopPolling();
     };
   }, []);
   if (count === 0) return null;
@@ -326,7 +327,7 @@ function NavItemBadge({ badge }: { badge?: NavBadge }) {
         badge === "soon" && "border-muted-foreground text-muted-foreground",
       )}
     >
-      {badge}
+      {t(badge)}
     </SidebarMenuBadge>
   );
 }

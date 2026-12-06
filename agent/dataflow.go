@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Autumn-27/baize/guard"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )

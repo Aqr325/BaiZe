@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/Autumn-27/baize/internal/otelx"
+	"github.com/Autumn-27/artex/internal/otelx"
 	"github.com/Autumn-27/norma/llm"
 	"go.opentelemetry.io/otel/attribute"
 )

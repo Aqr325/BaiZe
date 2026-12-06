@@ -17,7 +17,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Autumn-27/baize/obsidian"
+	"github.com/Autumn-27/artex/obsidian"
 )
 
 // ErrObsidianVault 表示 vault 路径为空。

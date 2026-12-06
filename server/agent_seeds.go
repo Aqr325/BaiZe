@@ -3,7 +3,7 @@ package server
 import (
 	"log"
 
-	"github.com/Autumn-27/baize/agent"
+	"github.com/Autumn-27/artex/agent"
 )
 
 // seedDynamicAgent 以「一次性、可编辑、可删除」的会话级 Agent 创建某个内置增强角色：

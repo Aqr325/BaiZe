@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/baize/agent"
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 )
 
 // memoryPromptMax 是注入系统提示词的记忆块字符上限。记忆的价值在精炼：宁可少

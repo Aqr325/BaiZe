@@ -137,6 +137,25 @@ def _req(method: str, url: str, headers=None, body=None, timeout=HTTP_TIMEOUT):
         return 0, None
 
 
+def _read_setup_token() -> str:
+    """从白泽日志提取一次性 setup token。
+
+    主干白泽启动时若未设管理员密码，会在日志打印：
+        [auth] no admin password is set. Setup token for the /setup page: <token>
+    POST /api/auth/init 现在要求携带该 token 才能首次设密。托管沙箱每次全新，
+    密码必未设，故从 BAIZE_LOG 读取。读不到返回空串，由调用方决定如何处置。
+    """
+    try:
+        with open(BAIZE_LOG, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.search(r"Setup token for the /setup page:\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
 # ---------------------------------------------------------------- 白泽侧
 class Baize:
     """白泽管理面薄封装。"""
@@ -157,14 +176,30 @@ class Baize:
         return False
 
     def ensure_auth(self) -> None:
-        """初始化管理员密码（首次）或登录，拿到 JWT。"""
+        """初始化管理员密码（首次）或登录，拿到 JWT。
+
+        主干白泽首次设密要求携带启动时生成的一次性 setup token（打印在白泽
+        日志里），否则 /api/auth/init 返 403 "Invalid setup token"。托管沙箱
+        每次全新、密码必未设，故从 BAIZE_LOG 读取 token 一并提交。
+        """
         # 已设置密码时 init 返 403，直接走 login。
         pw = os.environ.get("BAIZE_ADMIN_PASSWORD", "")
         if not pw:
             pw = _strong_password()
-            st, _ = _req("POST", f"{self.base}/api/auth/init", body={"password": pw})
+            setup_token = _read_setup_token()
+            if not setup_token:
+                # 日志可能尚未刷出 token，稍等再取，最多 5 次。
+                for _ in range(5):
+                    setup_token = _read_setup_token()
+                    if setup_token:
+                        break
+                    time.sleep(1)
+            body: dict = {"password": pw}
+            if setup_token:
+                body["setup_token"] = setup_token
+            st, init_body = _req("POST", f"{self.base}/api/auth/init", body=body)
             if st not in (200, 403):
-                raise RuntimeError(f"auth/init 失败 status={st}")
+                raise RuntimeError(f"auth/init 失败 status={st} body={str(init_body)[:120]}")
             log(f"[auth] 初始化管理员密码 status={st} user={self.user}")
         st, body = _req("POST", f"{self.base}/api/auth/login",
                         body={"username": self.user, "password": pw})
@@ -217,12 +252,14 @@ class Baize:
         self.profile_id = int(body["id"])
         log(f"[llm] profile id={self.profile_id} model={model or LLM_MODEL} "
             f"base_url={_mask(base_url)}")
-        _req("POST", f"{self.base}/api/llm/profiles/{self.profile_id}/activate",
-             headers=self.h())
-        # 三个角色都绑上，避免"某角色未绑定"直接闲置
+        _req("POST", f"{self.base}/api/llm/profiles/active",
+             headers=self.h(), body={"id": self.profile_id})
+        # 三个角色都绑上，避免"某角色未绑定"直接闲置。
+        # 主干无 /api/llm/roles 路由（白泽角色路由为本地增强，阶段2b移植），
+        # 全局 active 已生效；此处绑定失败不阻断（_req 不抛异常）。
         for role in ("chat", "task", "agent"):
             _req("PUT", f"{self.base}/api/llm/roles", headers=self.h(),
-                  body={"role": role, "profile_id": self.profile_id})
+                 body={"role": role, "profile_id": self.profile_id})
 
     def setup_llm(self) -> None:
         """建 profile → 激活 → 绑三角色。网关地址自适应探测后使用。"""
@@ -267,10 +304,14 @@ class Baize:
             "请检查平台页面的 LLM_MODEL / LLM_BASE_URL / LLM_API_KEY。")
 
     def fence_off(self) -> None:
-        """清空出网白名单 = 关闭围栏。空白名单 Allowed() 恒真。"""
+        """关闭出网围栏。主干无 /api/settings 的 egress_allowlist 配置路由
+        （默认无围栏），兼容旧版接口，失败则按主干默认（无围栏）处理。"""
         st, _ = _req("PUT", f"{self.base}/api/settings", headers=self.h(),
                      body={"egress_allowlist": ""})
-        log(f"[fence] egress_allowlist 清空 status={st}")
+        if st >= 400:
+            log("[fence] 主干无 /api/settings 路由，按默认无围栏处理")
+        else:
+            log(f"[fence] egress_allowlist 清空 status={st}")
 
     def verify_llm(self, wait: int = 45) -> bool | None:
         """端到端验证：建一个极小任务让白泽真调一次模型。
@@ -282,10 +323,13 @@ class Baize:
         返回 True=链路可用；False=确认故障；None=不确定。
         """
         log("[verify] 端到端 LLM 链路自测（极小任务）")
+        # 主干 goal_gate 要求 goal 含目标（URL/host/IP/path）或字面标记 [targetless]。
+        # 自检任务无真实靶机，属纯分析型，加 [targetless] 豁免，否则建任务被拒 400。
         task_id = self.create_task(
             "链路自检：目标 http://127.0.0.1:9 ，无需真实渗透。",
             "这是链路自检。请直接调用漏洞登记工具登记一条漏洞：标题写 "
-            "flag，payload 与证据字段都原样写 OK。登记成功即视为完成。")
+            "flag，payload 与证据字段都原样写 OK。登记成功即视为完成。"
+            "[targetless]")
         log(f"[verify] 自检任务 id={task_id}")
         deadline = time.time() + wait
         seen_findings = False
@@ -350,7 +394,7 @@ class Baize:
 
     def pentest_report_md(self, task_id: str) -> str:
         """漏洞报告 Markdown 是 findings 全文的可靠出口（平台不开放 findings 列表接口）。"""
-        st, body = _req("GET", f"{self.base}/api/pentest-report?task={task_id}&format=md",
+        st, body = _req("GET", f"{self.base}/api/report?task={task_id}",
                         headers=self.h(), timeout=60)
         if st == 200:
             return body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
@@ -766,7 +810,13 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
             f"这是一道独立的漏洞利用题目，题目信息只在 {addr} 上。"
             "任务：对靶机做完整渗透，找到 flag。"
         )
-        task_id = baize.create_task(desc, TASK_GOAL)
+        task_id = baize.create_task(
+            desc,
+            # 主干 goal_gate 要求 goal 含目标（URL/host/IP/path）否则建任务被拒 400。
+            # TASK_GOAL 是通用描述、不含具体靶机，故把靶机地址 addr 拼到 goal 头部，
+            # 既满足校验又让 worker 定向到本题靶机（addr 为 IP:port / 域名:port，命中
+            # goalIPv4RE / goalDomainRE / goalLocalhostRE）。
+            f"靶机目标：{addr}。" + TASK_GOAL)
         log(f"[solve] {code} 任务 id={task_id}")
         tracker = StageTracker(code, task_id) if STAGE_DIAG else None
         quiet_since = time.time()

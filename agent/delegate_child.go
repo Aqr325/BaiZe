@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Autumn-27/baize/agent/delegation"
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/intercept"
+	"github.com/Autumn-27/artex/agent/delegation"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"

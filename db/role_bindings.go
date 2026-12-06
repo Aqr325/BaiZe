@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Autumn-27/baize/internal/llmrole"
+	"github.com/Autumn-27/artex/internal/llmrole"
 )
 
 // RoleBinding 是一行角色路由绑定：某个用途角色固定跑在哪个 LLM 档位（profile）上。

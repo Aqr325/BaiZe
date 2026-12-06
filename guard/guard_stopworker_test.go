@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/intercept"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/intercept"
 )
 
 // TestMaybeStopWorkerInvokesCancel verifies the DENY 熔断 helper: it calls the

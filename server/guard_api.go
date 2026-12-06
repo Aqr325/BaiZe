@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/Autumn-27/baize/agent"
+	"github.com/Autumn-27/artex/agent"
 )
 
 // 观测出口：把 agent 运行时两条守卫 ledger 的最近命中暴露给审计/排查层。

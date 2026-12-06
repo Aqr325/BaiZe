@@ -1,0 +1,65 @@
+▲ Next.js 16.2.9 (Turbopack)
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 14.5s
+  Running TypeScript ...
+  Finished TypeScript in 12.1s ...
+  Collecting page data using 13 workers ...
+  Generating static pages using 13 workers (0/41) ...
+  Generating static pages using 13 workers (10/41) 
+  Generating static pages using 13 workers (20/41) 
+  Generating static pages using 13 workers (30/41) 
+✓ Generating static pages using 13 workers (41/41) in 583ms
+  Finalizing page optimization ...
+⚠ Statically exporting a Next.js application via `next export` disables API routes and middleware.
+This command is meant for static-only hosts, and is not necessary to make your application static.
+Pages in your application without server-side data dependencies will be automatically statically exported by `next build`, including pages powered by `getStaticProps`.
+Learn more: https://nextjs.org/docs/messages/api-routes-static-export
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /chat
+├ ○ /dashboard
+├ ○ /function/assets
+├ ○ /function/commands
+├ ○ /function/compare
+├ ○ /function/findings
+├ ○ /function/findings/case
+├ ○ /function/findings/detail
+├ ○ /function/groups
+├ ○ /function/insights
+├ ○ /function/llm-records
+├ ○ /function/repeater
+├ ○ /function/reports
+├ ○ /function/schedules
+├ ○ /function/subagents
+├ ○ /function/sync
+├ ○ /function/tasks
+├ ○ /function/tasks/detail
+├ ○ /function/traffic
+├ ○ /function/workspace
+├ ○ /icon.png
+├ ○ /login
+├ ○ /setup
+├ ○ /system/agents
+├ ○ /system/agents/detail
+├ ○ /system/intercept
+├ ○ /system/intercept/approvals
+├ ○ /system/intercept/assets
+├ ○ /system/llm
+├ ○ /system/logs
+├ ○ /system/mcp
+├ ○ /system/memories
+├ ○ /system/notify
+├ ○ /system/obsidian
+├ ○ /system/settings
+├ ○ /system/skills
+└ ○ /system/tools
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)  prerendered as static content
+
+BUILD_EXIT=0

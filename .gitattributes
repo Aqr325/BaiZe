@@ -1,13 +1,3 @@
 *.bat text eol=crlf
 *.sh  text eol=lf
-*.go  text eol=lf
-*.py  text eol=lf
-*.md  text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-
-# 技能内容按字节参与 tree-hash 校验，禁止任何换行转换（否则 clone 后必判 tamper）
-skills/** -text
-
-# ArtexPot 成对基准夹具是字节证据（指纹识别依赖原始字节；文本夹具 LF→CRLF 会毁基线）
-agent/testdata/artexpot/** -text
+skills/edr-bypass-re/ export-ignore

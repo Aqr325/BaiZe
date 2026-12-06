@@ -23,7 +23,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Autumn-27/baize/internal/configscan"
+	"github.com/Autumn-27/artex/internal/configscan"
 	"github.com/Autumn-27/norma/skill"
 )
 

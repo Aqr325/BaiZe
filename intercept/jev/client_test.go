@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/baize/intercept"
+	"github.com/Autumn-27/artex/intercept"
 )
 
 func TestBuildRequestMapsReviewInputAndChoiceCriteria(t *testing.T) {

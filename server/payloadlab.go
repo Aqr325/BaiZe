@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/internal/payloadlab"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/payloadlab"
 )
 
 // payloadLabTemplatesHandler 列出内置受控模板（GET /api/payload-lab/templates）。

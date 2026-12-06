@@ -19,7 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Autumn-27/baize/server"
+	"github.com/Autumn-27/artex/server"
 )
 
 // origins records each skill's verified source. Only assert what is verifiable:

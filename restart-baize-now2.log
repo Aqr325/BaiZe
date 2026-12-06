@@ -1,0 +1,12 @@
+ 
+[restart-v2] ======== 鍛ㄤ笁 2026/11/25 21:30:26.06 ======== 
+[1/6] OLD baize.exe PID = 16964 
+.
+The BaiZe 后端服务 service was stopped successfully.
+
+        STATE              : 1  STOPPED 
+[2/6] stopped, waited 0s 
+
+The BaiZe 后端服务 service was started successfully.
+
+[4/6] NEW baize.exe PID = 28852 

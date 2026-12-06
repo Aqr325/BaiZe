@@ -1,0 +1,26 @@
+[BAT 2026/11/21 周六 19:47:13.95] launcher started 
+[BAT 2026/11/21 周六 19:47:14.07] not elevated, requesting UAC 
+elevation-request-issued
+[BAT 2026/11/21 周六 19:47:16.76] launcher window exiting 
+[BAT 2026/11/21 周六 19:47:16.77] running as admin, invoking ps1 
+START 2026-11-21T19:47:17.5491772+08:00
+stop old ARTEX: ok
+copy baize.new.exe -> baize.exe: ok
+install output: [baizesvc] 鏈嶅姟 BAIZE 娉ㄥ唽鎴愬姛锛堣嚜鍔ㄥ惎鍔紝渚濊禆 postgresql-x64-18锛?
+install BAIZE: ok
+delete output: [SC] DeleteService 成功
+delete old ARTEX: ok
+start BAIZE: ok
+svc status: Running
+END 2026-11-21T19:47:23.1762312+08:00
+[BAT 2026/11/21 周六 19:47:23.19] ps1 finished, exit code 0 
+[BAT 2026/11/21 周六 19:47:51.28] launcher started 
+[BAT 2026/11/21 周六 19:47:51.31] running as admin, invoking ps1 
+START 2026-11-21T19:47:52.2081703+08:00
+stop old ARTEX: not found (skip)
+copy: baize.new.exe missing, using existing baize.exe
+install BAIZE: already registered (skip)
+start BAIZE: ok
+svc status: Running
+END 2026-11-21T19:47:55.3118791+08:00
+[BAT 2026/11/21 周六 19:47:55.33] ps1 finished, exit code 0 

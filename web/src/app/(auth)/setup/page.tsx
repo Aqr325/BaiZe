@@ -1,29 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer } from "react";
 
 import { useRouter } from "next/navigation";
-
-import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { localizedError } from "@/i18n/errors";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 
+import { initialSetupPageState, setupPageReducer } from "./_state/setup-page.reducer";
+
 export default function SetupPage() {
-  const { t } = useTranslation();
   const router = useRouter();
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<unknown>("");
-  const [loading, setLoading] = useState(false);
-  const [checking, setChecking] = useState(true);
-  // 查不到初始化状态时不能默认当成"未初始化"——那样会把初始化表单摆给一个
-  // 其实已经设过密码的实例，用户照着填就会覆盖掉原密码。此时关闭入口。
-  const [unavailable, setUnavailable] = useState(false);
+  const [state, dispatch] = useReducer(setupPageReducer, initialSetupPageState);
+  const { password, confirm, setupToken } = state.form;
+  // when the initialization state cannot be fetched, do not default to "not initialized" — that would show the setup form to an
+  // instance that already has a password, and following it would overwrite the original. Close the entrance instead.
+  const { checking, unavailable, submitting: loading, error } = state.status;
 
   useEffect(() => {
     api
@@ -32,32 +28,33 @@ export default function SetupPage() {
         if (initialized) router.replace("/login");
       })
       .catch((err) => {
-        setError(err);
-        setUnavailable(true);
+        dispatch({
+          type: "statusCheckFailed",
+          error: err instanceof Error ? err.message : t("Unable to connect to the backend service"),
+        });
       })
-      .finally(() => setChecking(false));
+      .finally(() => dispatch({ type: "statusChecked" }));
   }, [router]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (password !== confirm) {
-      setError("auth.passwordMismatch");
+      dispatch({ type: "validationFailed", error: t("The two passwords do not match") });
       return;
     }
-    if (password.length < 8) {
-      setError("auth.passwordMin");
+    if (password.length < 12) {
+      dispatch({ type: "validationFailed", error: t("Password must be at least 12 characters") });
       return;
     }
-    setLoading(true);
-    setError("");
+    dispatch({ type: "submitStarted" });
     try {
-      const { token } = await api.initPassword(password);
+      const { token } = await api.initPassword(password, setupToken.trim());
       auth.setToken(token);
       router.replace("/function/tasks");
     } catch (err) {
-      setError(err);
+      dispatch({ type: "submitFailed", error: err instanceof Error ? err.message : t("Initialization failed") });
     } finally {
-      setLoading(false);
+      dispatch({ type: "submitFinished" });
     }
   }
 
@@ -72,8 +69,10 @@ export default function SetupPage() {
           <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
           <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo-dark.png" alt="白泽" width={160} height={160} className="relative dark:hidden" />
-          <img src="/logo.png" alt="白泽" width={160} height={160} className="relative hidden dark:block" />
+          <picture className="contents">
+            <source srcSet="/logo.webp" type="image/webp" />
+            <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
+          </picture>
         </div>
       </div>
 
@@ -82,48 +81,73 @@ export default function SetupPage() {
         <div className="w-full max-w-md space-y-10 py-24 lg:py-32">
           <div className="space-y-4 text-center">
             <h2 className="text-2xl font-medium tracking-tight">
-              {unavailable ? t("auth.statusUnknown") : t("auth.initPassword")}
+              {unavailable ? t("Cannot confirm initialization state") : t("Set initial password")}
             </h2>
             <p className="mx-auto max-w-xl text-muted-foreground">
-              {unavailable ? t("auth.setupUnavailable") : t("auth.setupWelcome")}
+              {unavailable
+                ? t(
+                    "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again.",
+                  )
+                : t(
+                    "First time using ARTEX? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)",
+                  )}
             </p>
           </div>
           {unavailable ? (
             <div className="flex flex-col gap-4">
-              {Boolean(error) && <p className="text-center text-sm text-destructive">{localizedError(error, t)}</p>}
+              {error && <p className="text-center text-sm text-destructive">{error}</p>}
               <Button type="button" className="w-full" onClick={() => window.location.reload()}>
-                {t("common.retry")}
+                {t("Retry")}
               </Button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="password">{t("account.newPassword")}</Label>
+                <Label htmlFor="setup-token">{t("Setup token")}</Label>
+                <Input
+                  id="setup-token"
+                  value={setupToken}
+                  onChange={(e) => dispatch({ type: "formFieldChanged", patch: { setupToken: e.target.value } })}
+                  placeholder={t("Printed in the server log at startup")}
+                  autoFocus
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="password">{t("New password")}</Label>
                 <Input
                   id="password"
                   type="password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={t("auth.minPlaceholder")}
-                  autoFocus
+                  onChange={(e) => dispatch({ type: "formFieldChanged", patch: { password: e.target.value } })}
+                  placeholder={t("At least 12 characters")}
                   autoComplete="new-password"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="confirm">{t("auth.confirmPassword")}</Label>
+                <Label htmlFor="confirm">{t("Confirm password")}</Label>
                 <Input
                   id="confirm"
                   type="password"
                   value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  placeholder={t("auth.reenterPassword")}
+                  onChange={(e) => dispatch({ type: "formFieldChanged", patch: { confirm: e.target.value } })}
+                  placeholder={t("Enter the password again")}
                   autoComplete="new-password"
                 />
               </div>
-              {Boolean(error) && <p className="text-sm text-destructive">{localizedError(error, t)}</p>}
-              <Button type="submit" className="w-full" disabled={loading || !password || !confirm}>
-                {loading ? t("auth.saving") : t("auth.setupAndLogin")}
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={loading || !setupToken.trim() || !password || !confirm}
+              >
+                {loading ? t("Saving...") : t("Set password and sign in")}
               </Button>
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                {t(
+                  "Traffic capture is off by default. Enable it in System settings after setup if you need provable HTTP findings — captured traffic is required for findings to prove goals.",
+                )}
+              </p>
             </form>
           )}
         </div>

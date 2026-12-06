@@ -41,6 +41,11 @@ RUN pip install --no-cache-dir --break-system-packages \
 WORKDIR /app
 ENV TZ=Asia/Shanghai
 ENV PYTHONUNBUFFERED=1
+# 密钥目录与二进制目录分离：key_dir 默认为二进制所在目录 /app，LockDownKeyDir
+# 会把它 chmod 到 0700，导致 executor（uid 10001）无法遍历进入 /app 执行 /app/baize，
+# 隔离自检探针报 Permission denied、启动 fail-closed。指向 /app/keys 后，0700 只
+# 作用于密钥子目录，/app 本身保持 0755，executor 能执行二进制但读不到密钥。
+ENV ARTEX_JWT_KEY_DIR=/app/keys
 
 # 预编译好的对应架构二进制。注意真实二进制名是 baize。
 COPY dist/${TARGETARCH}/artex /app/baize
