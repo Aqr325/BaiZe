@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/baize/llmhttp"
-	"github.com/Autumn-27/baize/llmrec"
+	"github.com/Autumn-27/artex/llmhttp"
+	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"

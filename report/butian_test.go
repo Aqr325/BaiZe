@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/db"
 )
 
 func bf(id int64, sev, status string) *db.DBFinding {

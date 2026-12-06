@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/intercept"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/intercept"
 )
 
 func TestInterceptSearchFilterParams(t *testing.T) {

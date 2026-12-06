@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/db"
 )
 
 const maxFindingFollowUpRunes = 4000

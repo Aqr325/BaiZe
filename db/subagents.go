@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/Autumn-27/baize/agent/delegation"
+	"github.com/Autumn-27/artex/agent/delegation"
 )
 
 // SubagentRun is one durable ledger row in subagent_runs. It mirrors the

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/baize/agent/delegation"
+	"github.com/Autumn-27/artex/agent/delegation"
 )
 
 // TestSubagentLedgerRoundTrip exercises the durable subagent ledger end to end

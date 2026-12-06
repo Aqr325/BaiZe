@@ -16,12 +16,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Autumn-27/baize/agent"
-	pgdb "github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/enrich"
-	"github.com/Autumn-27/baize/guard"
-	"github.com/Autumn-27/baize/intercept"
-	"github.com/Autumn-27/baize/traffic"
+	"github.com/Autumn-27/artex/agent"
+	pgdb "github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/enrich"
+	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

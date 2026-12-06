@@ -1,7 +1,7 @@
 package guard
 
 import (
-	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/artex/db"
 )
 
 // real_effect.go

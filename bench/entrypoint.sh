@@ -32,8 +32,11 @@ PG_BIN="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)"
 [ -n "$PG_BIN" ] && [ -x "${PG_BIN}/initdb" ] || {
     echo "[entry] 未找到 PostgreSQL（/usr/lib/postgresql/*/bin）" >&2; exit 1; }
 
-# 单容器内部通信，用 trust 认证免密码；DSN 不含任何外部凭据。
-export ARTEX_PG_DSN="postgres://${PG_USER}@${API_HOST}:${PG_PORT}/${PG_DB}?sslmode=disable"
+# 单容器内部通信。主干隔离自检要求 executor（uid 10001）无法在无密码时连库，
+# 故 PG 必须启用密码认证（scram-sha-256），不能用 trust。密码在容器内随机生成，
+# 仅通过 DSN 传给服务端进程，不写入镜像、不落盘。
+PG_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | cut -c1-24)"
+export ARTEX_PG_DSN="postgres://${PG_USER}:${PG_PASSWORD}@${API_HOST}:${PG_PORT}/${PG_DB}?sslmode=disable"
 
 # ---- 1. 初始化数据目录（幂等：容器内 PGDATA 每次都是空的）----
 if [ ! -f "${PGDATA}/PG_VERSION" ]; then
@@ -67,8 +70,29 @@ if [ "$EXISTS" != "1" ]; then
 fi
 echo "[entry] PostgreSQL 就绪 DSN=${ARTEX_PG_DSN}"
 
+# ---- 3b. 配置密码认证 ----
+# 主干隔离自检要求 executor 无法在无密码时连库。initdb 用 trust 只是初始引导，
+# 这里给 artex 用户设密码，并把 pg_hba.conf 的 TCP 连接改为 scram-sha-256，
+# 使服务端（DSN 带密码）能连，executor（无密码）连不上。
+echo "[entry] 配置 PostgreSQL 密码认证（scram-sha-256）"
+su postgres -c "psql -h ${API_HOST} -p ${PG_PORT} -U ${PG_USER} -d postgres -c \
+    \"ALTER USER ${PG_USER} WITH PASSWORD '${PG_PASSWORD}'\"" >/dev/null \
+    || { echo "[entry] 设置 PG 密码失败" >&2; exit 1; }
+# 把 pg_hba.conf 中所有 host 行的 trust 改为 scram-sha-256
+PG_HBA="${PGDATA}/pg_hba.conf"
+if [ -f "$PG_HBA" ]; then
+    sed -i -E 's/^(host\s+all\s+all\s+[0-9a-fA-F.:\/]+\s+)trust$/\1scram-sha-256/' "$PG_HBA"
+    su postgres -c "psql -h ${API_HOST} -p ${PG_PORT} -U ${PG_USER} -d postgres -c 'SELECT pg_reload_conf()'" >/dev/null 2>&1 || true
+    echo "[entry] pg_hba.conf TCP 认证已切换为 scram-sha-256"
+fi
+
 # ---- 4. 启动白泽 ----
 echo "[entry] 启动白泽 ${BAIZE_BIN} -addr ${ADDR}"
+# 主干白泽默认 ARTEX_SANDBOX=required：任务必须经独立的 artex-runner 沙箱执行器
+# 启动，评测镜像没有该服务，任务会被拒（503 sandbox runner unavailable）。
+# 评测容器本身是隔离的一次性容器（内嵌 PG、无持久卷、跑完即毁），故显式设 off，
+# 让 Agent 命令在容器内直接执行，无需再套一层 per-task runner。
+export ARTEX_SANDBOX=off
 # BAIZE_LOG 让解题驱动器在题解不出时把白泽侧的真错误搬到 stdout——
 # 托管沙箱跑完即毁，日志留不住，平台审计只看 stdout。
 export BAIZE_LOG="${APP_DIR}/baize.log"

@@ -5,7 +5,6 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 
 import { Search } from "lucide-react";
-import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,9 +17,9 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import { api } from "@/lib/api";
+import { t } from "@/i18n";
 import type { NavMainItem } from "@/navigation/sidebar/sidebar-items";
-import { getSidebarItems } from "@/navigation/sidebar/sidebar-items";
+import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
 
 type SearchItem = {
   id: string;
@@ -30,24 +29,46 @@ type SearchItem = {
   icon?: NavMainItem["icon"];
   disabled?: boolean;
   newTab?: boolean;
-  subtitle?: string;
 };
 
-// 全局数据搜索结果（任务/发现/对话/资产），key 用于按数据指纹合并去重。
-type DataResult = {
-  kind: string;
-  id: string;
-  title: string;
-  subtitle?: string;
-  url: string;
-};
+const sidebarGroupLabels = new Set(sidebarItems.flatMap((group) => (group.label ? [group.label] : [])));
 
-const KIND_GROUP_KEY: Record<string, string> = {
-  task: "search.groupTasks",
-  finding: "search.groupFindings",
-  conversation: "search.groupConversations",
-  asset: "search.groupAssets",
-};
+function getSubItemGroup(groupLabel: string | undefined, itemTitle: string) {
+  return sidebarGroupLabels.has(itemTitle) ? (groupLabel ?? t("Other")) : itemTitle;
+}
+
+const searchItems: SearchItem[] = sidebarItems.flatMap((group) =>
+  group.items.flatMap((item) => {
+    if (item.subItems) {
+      return item.subItems.map((sub) => ({
+        id: sub.id,
+        group: getSubItemGroup(group.label, item.title),
+        label: sub.title,
+        url: sub.url,
+        icon: item.icon,
+        disabled: sub.disabled,
+        newTab: sub.newTab,
+      }));
+    }
+    return [
+      {
+        id: item.id,
+        group: group.label ?? t("Other"),
+        label: item.title,
+        url: item.url,
+        icon: item.icon,
+        disabled: item.disabled,
+        newTab: item.newTab,
+      },
+    ];
+  }),
+);
+
+function getAvailableItems(items: SearchItem[]) {
+  return items.filter((item) => !item.disabled && !item.url.includes("coming-soon"));
+}
+
+const recommendations = getAvailableItems(searchItems);
 
 function groupBy(items: SearchItem[]) {
   const groups = [...new Set(items.map((item) => item.group))];
@@ -58,53 +79,9 @@ function groupBy(items: SearchItem[]) {
 }
 
 export function SearchDialog() {
-  const { t } = useTranslation();
-  const searchItems: SearchItem[] = getSidebarItems(t)
-    .flatMap((group) =>
-      group.items.flatMap((item) =>
-        item.subItems
-          ? item.subItems.map((sub) => ({ ...sub, group: item.title, label: sub.title }))
-          : [{ ...item, group: group.label ?? t("common.other"), label: item.title }],
-      ),
-    )
-    .filter((item) => !item.disabled && !item.url.includes("coming-soon"));
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
-  const [dataResults, setDataResults] = React.useState<DataResult[]>([]);
-  const [dataLoading, setDataLoading] = React.useState(false);
   const router = useRouter();
-
-  // 输入非空时对后端做全局数据搜索（防抖 300ms；导航项过滤仍走前端）。
-  React.useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setDataResults([]);
-      setDataLoading(false);
-      return;
-    }
-    setDataLoading(true);
-    const timer = setTimeout(() => {
-      api
-        .globalSearch(q)
-        .then((r) => setDataResults(r.items ?? []))
-        .catch(() => setDataResults([]))
-        .finally(() => setDataLoading(false));
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  // 数据结果 → 导航同构条目，分组标签按 kind 取 i18n。
-  const dataItems: SearchItem[] = React.useMemo(
-    () =>
-      dataResults.map((r) => ({
-        id: `${r.kind}-${r.id}`,
-        group: t(KIND_GROUP_KEY[r.kind] ?? "common.other"),
-        label: r.title || r.url,
-        url: r.url,
-        subtitle: r.subtitle,
-      })),
-    [dataResults, t],
-  );
 
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -141,17 +118,12 @@ export function SearchDialog() {
             <CommandItem
               disabled={item.disabled}
               key={`${group}-${item.id}`}
-              value={`${item.group} ${item.label} ${item.subtitle ?? ""}`}
+              value={`${item.group} ${item.label}`}
               onSelect={() => handleSelect(item)}
             >
               <span className="flex min-w-0 items-center gap-2">
                 {item.icon && <item.icon />}
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate">{item.label}</span>
-                  {item.subtitle ? (
-                    <span className="text-muted-foreground truncate text-xs">{item.subtitle}</span>
-                  ) : null}
-                </span>
+                <span className="truncate">{item.label}</span>
               </span>
             </CommandItem>
           ))}
@@ -167,18 +139,17 @@ export function SearchDialog() {
         className="px-0! font-normal text-muted-foreground hover:no-underline"
       >
         <Search data-icon="inline-start" />
-        {t("common.search")}
+        {t("Search")}
         <kbd className="inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[10px]">
           <span className="text-xs">⌘</span>J
         </kbd>
       </Button>
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
         <Command>
-          <CommandInput placeholder={t("search.placeholder")} value={query} onValueChange={setQuery} />
+          <CommandInput placeholder={t("Search dashboards, users, and more…")} value={query} onValueChange={setQuery} />
           <CommandList>
-            <CommandEmpty>{dataLoading ? t("search.searching") : t("search.empty")}</CommandEmpty>
-            {renderGroups(searchItems)}
-            {dataItems.length > 0 ? renderGroups(dataItems) : null}
+            <CommandEmpty>{t("No results found.")}</CommandEmpty>
+            {query ? renderGroups(searchItems) : renderGroups(recommendations)}
           </CommandList>
         </Command>
       </CommandDialog>

@@ -1,13 +1,15 @@
+import { t } from "@/i18n";
+
 import packageJson from "../../package.json";
 
 const currentYear = new Date().getFullYear();
 
 export const APP_CONFIG = {
-  name: "白泽",
+  name: "ARTEX",
   version: packageJson.version,
-  copyright: `© ${currentYear}, 白泽.`,
+  copyright: `© ${currentYear}, ARTEX.`,
   meta: {
-    title: "白泽 — 自主渗透测试控制台",
-    description: "白泽：LLM 驱动的自主渗透测试系统控制台",
+    title: t("ARTEX — Autonomous Penetration Testing Console"),
+    description: t("Console for the LLM-driven autonomous penetration testing system"),
   },
 };

@@ -23,10 +23,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/baize/internal/egress"
-	"github.com/Autumn-27/baize/internal/httpidentity"
-	"github.com/Autumn-27/baize/internal/webfetch"
-	"github.com/Autumn-27/baize/traffic"
+	"github.com/Autumn-27/artex/internal/egress"
+	"github.com/Autumn-27/artex/internal/httpidentity"
+	"github.com/Autumn-27/artex/internal/webfetch"
+	"github.com/Autumn-27/artex/traffic"
 )
 
 const settingEgressProbeURL = "egress_probe_url"

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Autumn-27/baize/agent"
+	"github.com/Autumn-27/artex/agent"
 )
 
 func TestShutdownContextPreservesNamedCause(t *testing.T) {

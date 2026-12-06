@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/sidequestion"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sidequestion"
 )
 
 // SideQuestions 是旁路问答（btw）的领域服务：独占运行状态与锁，Server 只做

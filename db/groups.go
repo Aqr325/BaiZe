@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/baize/agent/group"
+	"github.com/Autumn-27/artex/agent/group"
 )
 
 // GroupMember is one roster row with its BaiZe LLM binding. The LLM profile is

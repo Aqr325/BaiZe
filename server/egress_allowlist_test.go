@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/baize/internal/egress"
+	"github.com/Autumn-27/artex/internal/egress"
 )
 
 // TestWireEgressAllowlist 验证 settings → webfetch 校验器的接线语义（无 DB 依赖，

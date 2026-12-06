@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.5.1/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -37,12 +37,8 @@
       "!.husky",
       "!node_modules",
       "!.next",
-      "!.next.prev-*",
       "!dist",
-      "!dist.prev-*",
       "!out",
-      "!out.prev-*",
-      "!stage-test",
       "!src/components/ui",
       "!src/components/calendar"
     ]
@@ -67,12 +63,11 @@
       "correctness": {
         "noUndeclaredVariables": "error",
         "noNestedComponentDefinitions": "error",
-        "noUndeclaredDependencies": "error",
-        "useExhaustiveDependencies": "warn"
+        "noUndeclaredDependencies": "error"
       },
       "nursery": {
-        "useSortedClasses": "warn",
-        "useNullishCoalescing": "warn",
+        "useSortedClasses": "on",
+        "useNullishCoalescing": "error",
         "noFloatingPromises": "error",
         "noMisusedPromises": "error"
       },
@@ -94,23 +89,13 @@
       "suspicious": {
         "noArrayIndexKey": "warn",
         "noConstantBinaryExpressions": "error",
-        "noEmptyBlockStatements": "warn",
+        "noEmptyBlockStatements": "error",
         "noUnknownAtRules": "off",
         "noImportCycles": "error",
-        "noUnnecessaryConditions": "warn",
-        "useIterableCallbackReturn": "warn"
+        "noUnnecessaryConditions": "warn"
       },
       "complexity": {
         "noImportantStyles": "off"
-      },
-      "a11y": {
-        "noLabelWithoutControl": "warn",
-        "useKeyWithClickEvents": "warn",
-        "noStaticElementInteractions": "warn",
-        "noSvgWithoutTitle": "warn",
-        "useFocusableInteractive": "warn",
-        "noAriaHiddenOnFocusable": "warn",
-        "useAriaPropsSupportedByRole": "warn"
       }
     },
     "domains": {

@@ -1,20 +1,22 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+import { intlLocale } from "@/i18n";
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-// 抽屉/对话框(Sheet/Dialog)的 onInteractOutside 关闭判定辅助。
+// Helper for onInteractOutside close decisions in sheets/dialogs (Sheet/Dialog).
 //
-// 背景:抽屉内的 Radix 弹层(Select 下拉、DropdownMenu、Popover 等)会 portal 到抽屉
-// 之外。开着弹层时点遮罩/抽屉外想收起它,这一次 pointerdown 会被 Select 和 Sheet 两个
-// DismissableLayer 同时处理;Select 先关闭且是 discrete 事件、React 会同步 flush,于是
-// 轮到 Sheet 的处理器时弹层的 data-state 早已翻成 closed —— 在"当下"检测弹层是否打开
-// 天然不可靠(实测已验证)。
+// Background: Radix popovers inside a sheet (Select dropdowns, DropdownMenu, Popover, etc.)
+// portal outside the sheet. With a popover open, clicking the overlay or outside the sheet
+// to dismiss it makes this one pointerdown get handled by both the Select and the Sheet
+// DismissableLayers; Select closes first as a discrete event React flushes synchronously, so
+// by the time Sheet's handler runs the popover's data-state has long flipped to closed — detecting "right now" whether a popover is open is inherently unreliable (verified empirically).
 //
-// 正确做法:Radix 的 pointerdown 监听在冒泡阶段;我们在 capture 阶段(早于它)先把
-// "此刻有没有弹层开着"记录下来,onInteractOutside 再读这个记录值来决定是否放行关闭。
+// Correct approach: Radix listens for pointerdown in the bubble phase; we record in the
+// capture phase (earlier) whether any popover is open right now, and onInteractOutside reads that recorded value to decide whether to allow closing.
 function isRadixOverlayOpenNow(): boolean {
   if (typeof document === "undefined") return false;
   return !!document.querySelector(
@@ -23,7 +25,13 @@ function isRadixOverlayOpenNow(): boolean {
       "[data-slot='select-content'][data-state='open']",
       "[role='listbox'][data-state='open']",
       "[data-radix-popper-content-wrapper]",
-      "[aria-expanded='true'][data-state='open']",
+      // Base UI Combobox popup (New task sheet etc.): open state is data-open, not data-state.
+      "[data-slot='combobox-content'][data-open]",
+      // An open menu-type trigger (DropdownMenu etc.). Only triggers that announce a popup count: the trigger of the
+      // open sheet/dialog itself (aria-haspopup="dialog") and an expanded Collapsible/Accordion (no aria-haspopup) also
+      // carry aria-expanded + data-state=open, and counting them would stop every overlay click from closing that sheet/dialog.
+      // A Popover trigger is aria-haspopup="dialog" too; its open content is already matched by the popper wrapper above.
+      "[aria-haspopup]:not([aria-haspopup='dialog'])[aria-expanded='true'][data-state='open']",
     ].join(","),
   );
 }
@@ -35,54 +43,56 @@ if (typeof document !== "undefined") {
     () => {
       overlayOpenAtLastPointerDown = isRadixOverlayOpenNow();
     },
-    true, // capture:抢在 Radix 冒泡阶段的 pointerdown 处理器之前记录
+    true, // capture: record before Radix's bubble-phase pointerdown handlers
   );
 }
 
-// radixOverlayWasOpenAtPointerDown 返回"最近一次 pointerdown 发生时是否有 Radix 弹层
-// 开着"。抽屉/对话框据此:开着弹层时点遮罩 → 只收弹层、不关自身。
-export function radixOverlayWasOpenAtPointerDown(): boolean {
-  return overlayOpenAtLastPointerDown;
+// The event Radix passes to a Dialog/Sheet onInteractOutside handler (pointer-down-outside or focus-outside).
+type InteractOutsideEvent = { detail: { originalEvent: Event }; preventDefault(): void };
+
+// preventDismissUnlessOverlayClick is the shared onInteractOutside guard of SheetContent and DialogContent.
+// The only outside interaction it lets close the sheet/dialog: a click on its own overlay (the gray backdrop,
+// matched by overlaySlot) while no Radix popover (Select dropdown etc.) was open at that pointerdown.
+// Everything else is blocked (Esc and the ✕ button still close it):
+//  · clicking an option in the popover → target is not the overlay → blocked;
+//  · clicking inside the sheet/dialog or on the overlay to dismiss an open popover → a popover was open →
+//    blocked (dismiss only the popover, keep the sheet/dialog and what was typed in it);
+//  · when the popover closes, Radix misreads the focus move as focus leaving → target is not the overlay → blocked.
+export function preventDismissUnlessOverlayClick(
+  e: InteractOutsideEvent,
+  overlaySlot: "sheet-overlay" | "dialog-overlay",
+): void {
+  const target = e.detail.originalEvent.target as Element | null;
+  const onOverlay = !!target?.closest?.(`[data-slot='${overlaySlot}']`);
+  if (!onOverlay || overlayOpenAtLastPointerDown) e.preventDefault();
 }
 
-// copyText 把文本写入剪贴板,返回是否成功。
-// 背景:navigator.clipboard 仅在安全上下文(HTTPS / localhost)可用;通过 IP + HTTP
-// 访问时它为 undefined,此时降级到 execCommand("copy")。
+// copyText writes text to the clipboard and returns whether it succeeded.
+// Background: navigator.clipboard is only available in secure contexts (HTTPS /
+// localhost); it is undefined when accessed via IP + HTTP, so we fall back to execCommand("copy").
 export async function copyText(text: string): Promise<boolean> {
   if (navigator.clipboard && window.isSecureContext) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // 继续走降级方案
+      // continue with the fallback
     }
   }
-  const active = document.activeElement;
-  const selection = window.getSelection();
-  const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i)) : [];
-  const textarea = document.createElement("textarea");
   try {
+    const textarea = document.createElement("textarea");
     textarea.value = text;
-    textarea.setAttribute("aria-label", "复制内容");
     textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    // Stay inside the active modal so its focus trap does not steal the selection.
-    const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"]');
-    const container = active?.closest('[role="dialog"]') ?? dialogs.item(dialogs.length - 1) ?? document.body;
-    container.appendChild(textarea);
-    textarea.focus({ preventScroll: true });
+    textarea.style.left = "-9999px";
+    textarea.style.top = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
     textarea.select();
-    return document.execCommand("copy");
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
   } catch {
     return false;
-  } finally {
-    textarea.remove();
-    if (active instanceof HTMLElement && active.isConnected) active.focus({ preventScroll: true });
-    if (selection && ranges.length) {
-      selection.removeAllRanges();
-      for (const range of ranges) selection.addRange(range);
-    }
   }
 }
 
@@ -110,7 +120,13 @@ export function formatCurrency(
     noDecimals?: boolean;
   },
 ) {
-  const { currency = "USD", locale = "en-US", minimumFractionDigits, maximumFractionDigits, noDecimals } = opts ?? {};
+  const {
+    currency = "USD",
+    locale = intlLocale,
+    minimumFractionDigits,
+    maximumFractionDigits,
+    noDecimals,
+  } = opts ?? {};
 
   const formatOptions: Intl.NumberFormatOptions = {
     style: "currency",

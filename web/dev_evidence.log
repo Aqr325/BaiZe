@@ -1,0 +1,6 @@
+▲ Next.js 16.2.9 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://192.168.170.1:3000
+✓ Ready in 612ms
+
+ GET /function/findings 200 in 6.6s (next.js: 6.1s, proxy.ts: 157ms, application-code: 415ms)

@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Autumn-27/baize/agent/a2a"
+	"github.com/Autumn-27/artex/agent/a2a"
 )
 
 // a2aHandler serves the cross-gateway A2A JSON-RPC endpoint. Peer gateways call

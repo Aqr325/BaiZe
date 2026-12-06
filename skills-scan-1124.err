@@ -1,0 +1,31 @@
+Multi-skill directory detected: 8 skills found
+
+  [1/8] Scanning agentic-detections (agentic-detections/)
+         Score: 100/100 (CRITICAL)
+
+  [2/8] Scanning anthropic-cybersecurity (anthropic-cybersecurity/)
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:20: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:21: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:23: SyntaxWarning: invalid escape sequence '\I'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:298: SyntaxWarning: invalid escape sequence '\.'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:320: SyntaxWarning: invalid escape sequence '\.'
+skills/implementing-api-threat-protection-with-apigee/scripts/agent.py:65: SyntaxWarning: invalid escape sequence '\s'
+skills/performing-ransomware-tabletop-exercise/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\s'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:20: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:21: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:23: SyntaxWarning: invalid escape sequence '\I'
+skills/performing-ransomware-tabletop-exercise/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\s'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:298: SyntaxWarning: invalid escape sequence '\.'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:320: SyntaxWarning: invalid escape sequence '\.'
+skills/implementing-api-threat-protection-with-apigee/scripts/agent.py:65: SyntaxWarning: invalid escape sequence '\s'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:20: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:21: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\I'
+skills/analyzing-windows-amcache-artifacts/scripts/agent.py:23: SyntaxWarning: invalid escape sequence '\I'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:298: SyntaxWarning: invalid escape sequence '\.'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:320: SyntaxWarning: invalid escape sequence '\.'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:298: SyntaxWarning: invalid escape sequence '\.'
+skills/hunting-for-living-off-the-land-binaries/scripts/process.py:320: SyntaxWarning: invalid escape sequence '\.'
+skills/implementing-api-threat-protection-with-apigee/scripts/agent.py:65: SyntaxWarning: invalid escape sequence '\s'

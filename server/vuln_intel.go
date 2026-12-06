@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/internal/vulnfeed"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/vulnfeed"
 )
 
 // vulnIntelListResp 是情报列表响应（含总数）。

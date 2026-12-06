@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/internal/llmrole"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/llmrole"
 )
 
 // Role routing (成本治理) picks the LLM profile per *usage role*: an

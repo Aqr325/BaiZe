@@ -2,7 +2,6 @@
 
 import * as React from "react";
 
-import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,9 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { localizedError } from "@/i18n/errors";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { auth } from "@/lib/auth";
 
 export function ChangePasswordDialog({
   open,
@@ -27,12 +25,10 @@ export function ChangePasswordDialog({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const { t } = useTranslation();
   const [oldPassword, setOldPassword] = React.useState("");
   const [newPassword, setNewPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [saving, setSaving] = React.useState(false);
-  const [username, setUsername] = React.useState("ARTEX");
 
   // reset fields whenever the dialog closes
   React.useEffect(() => {
@@ -40,56 +36,50 @@ export function ChangePasswordDialog({
       setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
-    } else {
-      // 登录用户名可从后端配置覆盖（默认 ARTEX），打开时读取用于展示。
-      api
-        .authConfig()
-        .then((cfg) => setUsername(cfg.username))
-        .catch(() => {
-          /* 读取失败保留默认 ARTEX */
-        });
     }
   }, [open]);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!oldPassword || !newPassword) {
-      toast.error(t("account.passwordRequired"));
+      toast.error(t("Fill in the current password and the new password"));
       return;
     }
     if (newPassword !== confirmPassword) {
-      toast.error(t("account.passwordMismatch"));
+      toast.error(t("The two new passwords do not match"));
       return;
     }
     setSaving(true);
     api
       .changePassword(oldPassword, newPassword)
-      .then((res) => {
-        // 改密后旧 token 因版本递增失效；后端返回新 token，立即替换以保持登录。
-        if (res && typeof res.token === "string" && res.token) {
-          auth.setToken(res.token);
-        }
-        toast.success(t("account.passwordChanged"));
+      .then(() => {
+        toast.success(t("Password changed"));
         onOpenChange(false);
       })
-      .catch((err) => toast.error(t("account.changeFailed", { message: localizedError(err, t) })))
+      .catch((err) => toast.error(t("Change failed: {error}", { error: (err as Error).message })))
       .finally(() => setSaving(false));
   }
+
+  // The username stays bold; it is placed through a placeholder so the sentence is translated whole.
+  const [descBefore, descAfter = ""] = t(
+    "The username is fixed as {username}. Enter the current password to verify; login tokens issued before the change stay valid until they expire.",
+  ).split("{username}");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit}>
           <DialogHeader>
-            <DialogTitle>{t("account.changePassword")}</DialogTitle>
+            <DialogTitle>{t("Change password")}</DialogTitle>
             <DialogDescription>
-              {t("account.usernameFixed")} <b>{username}</b>
-              {t("account.tokenNotice")}
+              {descBefore}
+              <b>ARTEX</b>
+              {descAfter}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 py-4">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="cp-old">{t("account.currentPassword")}</Label>
+              <Label htmlFor="cp-old">{t("Current password")}</Label>
               <Input
                 id="cp-old"
                 type="password"
@@ -100,7 +90,7 @@ export function ChangePasswordDialog({
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="cp-new">{t("account.newPassword")}</Label>
+              <Label htmlFor="cp-new">{t("New password")}</Label>
               <Input
                 id="cp-new"
                 type="password"
@@ -111,7 +101,7 @@ export function ChangePasswordDialog({
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="cp-confirm">{t("account.confirmNewPassword")}</Label>
+              <Label htmlFor="cp-confirm">{t("Confirm new password")}</Label>
               <Input
                 id="cp-confirm"
                 type="password"
@@ -124,10 +114,10 @@ export function ChangePasswordDialog({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              {t("common.cancel")}
+              {t("Cancel")}
             </Button>
             <Button type="submit" disabled={saving}>
-              {saving ? t("account.changing") : t("account.confirmChange")}
+              {saving ? t("Changing…") : t("Confirm change")}
             </Button>
           </DialogFooter>
         </form>

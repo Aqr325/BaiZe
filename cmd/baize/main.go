@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/baize/agent"
-	"github.com/Autumn-27/baize/config"
-	"github.com/Autumn-27/baize/internal/otelx"
-	"github.com/Autumn-27/baize/selfupdate"
-	"github.com/Autumn-27/baize/server"
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/internal/otelx"
+	"github.com/Autumn-27/artex/selfupdate"
+	"github.com/Autumn-27/artex/server"
 )
 
 // version is the build version, injected at release time via
