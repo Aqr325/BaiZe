@@ -1,5 +1,4 @@
 "use client";
-
 import * as React from "react";
 
 import {
@@ -14,6 +13,7 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { HttpPacketSyntax } from "@/components/http-code-block";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,18 +31,29 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useRecordHistory } from "@/hooks/use-record-history";
-import { t } from "@/i18n";
+import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import { formatShortDateTime, formatTokens } from "@/lib/format";
-import type { LLMRecordItem } from "@/lib/types";
+import type { LLMRecordDetail, LLMRecordItem, LLMTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { initialLLMRecordsPageState, llmRecordsPageReducer } from "./_state/llm-records-page.reducer";
+function fmtTime(ts: string, ui: UITranslate) {
+  return new Date(ts).toLocaleString(ui("screen.91610255157661"), {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
 
 function fmtLatency(ms: number) {
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function fmtTokens(n: number) {
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
 }
 
 function tryFormatJSON(s: string): string {
@@ -53,8 +64,10 @@ function tryFormatJSON(s: string): string {
   }
 }
 
-// Small button that copies the text in the current pane. Shows a brief checkmark after copying. Disabled when text is empty/only placeholders.
+// 复制当前框内文本的小按钮。复制成功后短暂显示对勾。text 为空/仅占位符时禁用。
 function CopyButton({ text }: { text: string }) {
+  const { ui } = useUITranslation();
+
   const [copied, setCopied] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(
@@ -70,7 +83,7 @@ function CopyButton({ text }: { text: string }) {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      // navigator.clipboard is unavailable in non-secure contexts (e.g. http LAN); fall back to execCommand.
+      // navigator.clipboard 在非安全上下文(如 http 局域网)不可用，回退到 execCommand。
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.style.position = "fixed";
@@ -80,7 +93,7 @@ function CopyButton({ text }: { text: string }) {
       try {
         document.execCommand("copy");
       } catch {
-        /* ignore: stay silent if unsupported */
+        /* 忽略：不支持则静默 */
       }
       document.body.removeChild(ta);
     }
@@ -95,7 +108,7 @@ function CopyButton({ text }: { text: string }) {
       size="icon"
       className="size-5 shrink-0"
       disabled={disabled}
-      title={copied ? t("Copied") : t("Copy content")}
+      title={copied ? ui("screen.8f6f8d979c981c") : ui("screen.15a22a4015496e")}
       onClick={copy}
     >
       {copied ? <CheckIcon className="size-3 text-emerald-600" /> : <CopyIcon className="size-3" />}
@@ -106,49 +119,47 @@ function CopyButton({ text }: { text: string }) {
 const PAGE_SIZES = [25, 50, 100];
 
 export default function LLMRecordsPage() {
-  const [state, dispatch] = React.useReducer(llmRecordsPageReducer, initialLLMRecordsPageState);
-  const { filters, tasks } = state;
-  const { session, model, task: pickedTask } = filters;
-  const { page, size } = state.pagination;
-  const { items: records, total, loading } = state.list;
-  const { reloadTick } = state;
+  const { ui } = useUITranslation();
+
+  const [page, setPage] = React.useState(0);
+  const [size, setSize] = React.useState(50);
+  const [session, setSession] = React.useState("");
+  const [sessionQ, setSessionQ] = React.useState("");
+  const [model, setModel] = React.useState("");
+
+  const [records, setRecords] = React.useState<LLMRecordItem[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [loading, setLoading] = React.useState(false);
 
   // Recording on/off toggle (settings.llm_record; default off). When off the
   // backend records nothing.
-  // recKnown flips once the settings call resolves, so the empty state does not
-  // claim "recording is off" while the answer is still in flight.
-  const { enabled: recEnabled, known: recKnown, busy: recBusy } = state.recording;
+  const [recEnabled, setRecEnabled] = React.useState(false);
+  const [recBusy, setRecBusy] = React.useState(false);
 
-  // Inline detail panel (Burp-style split, not a dialog), tracked in the URL and synced into the reducer.
-  const [urlSelected, setUrlSelected] = useRecordHistory<LLMRecordItem>("record", records);
-  React.useEffect(() => {
-    dispatch({ type: "recordSelected", record: urlSelected });
-  }, [urlSelected]);
-  const selected = urlSelected;
-  const selectRecord = React.useCallback(
-    (record: LLMRecordItem | null) => {
-      setUrlSelected(record);
-      dispatch({ type: "recordSelected", record });
-    },
-    [setUrlSelected],
-  );
-  // Normalized view / raw HTTP view. The raw exchange is the only authoritative source when debugging
-  // provider-side issues: the normalized view lacks tool schemas and the response has no tool_use blocks.
-  const { data: detail, loading: detailLoading, rawView } = state.detail;
+  // Inline detail panel (Burp-style split, not a dialog)
+  const [selected, setSelected] = React.useState<LLMRecordItem | null>(null);
+  const [detail, setDetail] = React.useState<LLMRecordDetail | null>(null);
+  const [detailLoading, setDetailLoading] = React.useState(false);
+  // 归一化视图 / HTTP 原文视图。原文是排查 provider 侧问题的唯一依据：归一化视图
+  // 不含工具 schema，响应里也没有 tool_use 块。
+  const [rawView, setRawView] = React.useState(false);
 
   const hasRaw = !!(detail?.raw_request || detail?.raw_response);
-  // The toggle keeps the user's choice, but switching to an old record without raw data falls back to the parsed view instead of showing blank.
+  // 开关保持用户选择，但切到一条无原文的旧记录时自动落回解析视图，而不是显示空白。
   const showRaw = rawView && hasRaw;
-  // The raw request body is JSON; pretty-printing only reflows it without changing meaning, for readability.
-  // The raw response is SSE frames; tryFormatJSON returns failed parses as-is, so one shared function serves both.
+  // 原文请求体是 JSON，pretty-print 只改排版不改语义，便于阅读；原文响应是 SSE
+  // 帧，tryFormatJSON 解析失败会原样返回，故两边共用一个函数即可。
   const reqText = showRaw
     ? detail?.raw_request && tryFormatJSON(detail.raw_request)
     : detail?.request_body && tryFormatJSON(detail.request_body);
   const respText = showRaw ? detail?.raw_response : detail?.response_body && tryFormatJSON(detail.response_body);
 
   // Per-task delete (task picker + confirm dialog)
-  const deleteOpen = state.deleteDialogOpen;
-  const deleting = state.requests.deleteTask.pending;
+  const [tasks, setTasks] = React.useState<LLMTask[]>([]);
+  const [pickedTask, setPickedTask] = React.useState("");
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+  const [reloadTick, setReloadTick] = React.useState(0); // manual refetch trigger
 
   // Load recording toggle state on mount.
   React.useEffect(() => {
@@ -156,93 +167,102 @@ export default function LLMRecordsPage() {
     api
       .settings()
       .then((s) => {
-        if (!alive) return;
-        dispatch({ type: "recordingLoaded", enabled: !!s.llm_record });
+        if (alive) setRecEnabled(!!s.llm_record);
       })
-      .catch(() => undefined);
+      .catch(() => {});
     return () => {
       alive = false;
     };
   }, []);
 
   const toggleRecording = async (on: boolean) => {
-    dispatch({ type: "recordingToggleStarted", on }); // optimistic
+    setRecBusy(true);
+    setRecEnabled(on); // optimistic
     try {
       const s = await api.setSettings({ llm_record: on });
-      dispatch({ type: "recordingSaved", enabled: !!s.llm_record });
+      setRecEnabled(!!s.llm_record);
     } catch {
-      dispatch({ type: "recordingSaveFailed", on }); // revert on failure
+      setRecEnabled(!on); // revert on failure
     } finally {
-      dispatch({ type: "recordingToggleFinished" });
+      setRecBusy(false);
     }
   };
 
   // Debounce session filter.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the reducer reads the latest session; re-arm on every keystroke.
   React.useEffect(() => {
-    const t = setTimeout(() => dispatch({ type: "sessionDebounced" }), 300);
+    const t = setTimeout(() => setSessionQ(session.trim()), 300);
     return () => clearTimeout(t);
   }, [session]);
 
-  // Load list. Filter changes reset the page inside the reducer, so this runs once per change.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick intentionally retriggers the fetch.
+  // Reset page on filter change.
+  React.useEffect(() => {
+    setPage(0);
+  }, [sessionQ, model, size, pickedTask]);
+
+  // Load list.
   React.useEffect(() => {
     let alive = true;
-    dispatch({ type: "list/loadStarted" });
+    setLoading(true);
     api
       .llmRecords({
         model: model || undefined,
-        session: filters.debouncedSession || undefined,
+        session: sessionQ || undefined,
         task: pickedTask || undefined,
         page,
         size,
       })
       .then((r) => {
         if (!alive) return;
-        dispatch({ type: "list/loaded", items: r.records ?? [], total: r.total ?? 0 });
+        setRecords(r.records ?? []);
+        setTotal(r.total ?? 0);
       })
-      .catch(() => undefined)
-      .finally(() => alive && dispatch({ type: "list/loadFinished" }));
+      .catch(() => {})
+      .finally(() => alive && setLoading(false));
     api
       .llmTasks()
       .then((r) => {
-        if (alive) dispatch({ type: "tasksLoaded", tasks: r.tasks ?? [] });
+        if (alive) setTasks(r.tasks ?? []);
       })
-      .catch(() => undefined);
+      .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [page, size, filters.debouncedSession, model, pickedTask, reloadTick]);
+  }, [page, size, sessionQ, model, pickedTask, reloadTick]);
 
   // Delete every LLM record for the picked task, then refetch.
   const confirmDelete = () => {
-    dispatch({ type: "request/started", key: "deleteTask" });
+    setDeleting(true);
     api
       .llmRecordsDeleteTask(pickedTask)
       .then(() => {
-        setUrlSelected(null);
-        dispatch({ type: "taskRecordsDeleted" });
+        setDeleteOpen(false);
+        setSelected(null);
+        setDetail(null);
+        setPickedTask("");
+        setPage(0);
+        setReloadTick((t) => t + 1);
       })
-      .catch(() => undefined)
-      .finally(() => dispatch({ type: "request/finished", key: "deleteTask" }));
+      .catch(() => {})
+      .finally(() => setDeleting(false));
   };
 
   // Lazy-load full request/response when a row is selected.
   React.useEffect(() => {
     if (!selected) {
-      dispatch({ type: "detailCleared" });
+      setDetail(null);
       return;
     }
     let alive = true;
-    dispatch({ type: "detailLoadStarted" });
+    setDetailLoading(true);
+    setDetail(null);
     api
       .llmRecordDetail(selected.id)
       .then((d) => {
-        if (alive) dispatch({ type: "detailLoaded", detail: d });
+        if (alive) setDetail(d);
       })
-      .catch(() => undefined)
+      .catch(() => {})
       .finally(() => {
-        if (alive) dispatch({ type: "detailLoadFinished" });
+        if (alive) setDetailLoading(false);
       });
     return () => {
       alive = false;
@@ -259,7 +279,7 @@ export default function LLMRecordsPage() {
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2">
           <RadioIcon className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">{t("LLM recording")}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{ui("screen.13d91ca2425df8")}</h1>
           <Badge variant="secondary">{total}</Badge>
         </div>
       </div>
@@ -269,32 +289,31 @@ export default function LLMRecordsPage() {
         <div className="relative max-w-sm flex-1">
           <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder={t("Search Session ID...")}
+            placeholder={ui("screen.1d657e2e360859")}
             value={session}
-            onChange={(e) => dispatch({ type: "sessionChanged", session: e.target.value })}
+            onChange={(e) => setSession(e.target.value)}
             className="h-8 pl-8"
           />
         </div>
-        <Input
-          placeholder={t("Model")}
-          className="h-8 w-48"
-          value={model}
-          onChange={(e) => dispatch({ type: "modelFilterChanged", model: e.target.value })}
-        />
-        <Select value={pickedTask} onValueChange={(task) => dispatch({ type: "taskFilterChanged", task })}>
+        <Input placeholder="Model" className="h-8 w-48" value={model} onChange={(e) => setModel(e.target.value)} />
+        <Select value={pickedTask} onValueChange={setPickedTask}>
           <SelectTrigger size="sm" className="w-56">
-            <SelectValue placeholder={t("Select a task…")} />
+            <SelectValue placeholder={ui("screen.09d99720f8d526")} />
           </SelectTrigger>
           <SelectContent>
             {tasks.length === 0 ? (
               <SelectItem value="__none__" disabled>
-                {t("No task records yet")}
+                {ui("screen.e393f849bfa17d")}
               </SelectItem>
             ) : (
               tasks.map((t) => (
                 <SelectItem key={t.task_id} value={t.task_id}>
                   <span className="font-mono">#{t.task_id}</span>
-                  <span className="ml-2 text-muted-foreground"> ({t.count})</span>
+                  <span className="ml-2 text-muted-foreground">
+                    {ui("punctuation.da047c04c9")}
+                    {t.count}
+                    {ui("punctuation.f2e44c6c95")}
+                  </span>
                 </SelectItem>
               ))
             )}
@@ -305,23 +324,20 @@ export default function LLMRecordsPage() {
           size="sm"
           className="h-8"
           disabled={!pickedTask || deleting}
-          title={pickedTask ? undefined : t("Select a task above first")}
-          onClick={() => dispatch({ type: "deleteDialogOpenChanged", open: true })}
+          title={pickedTask ? undefined : ui("screen.b53228399bde7f")}
+          onClick={() => setDeleteOpen(true)}
         >
           <Trash2Icon className="size-3.5" />
-          {t("Delete task conversations")}
+          {ui("screen.4031e9aeef8be4")}
         </Button>
-        <Select
-          value={String(size)}
-          onValueChange={(v) => dispatch({ type: "pagination/sizeChanged", size: Number(v) })}
-        >
+        <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
           <SelectTrigger size="sm" className="w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {PAGE_SIZES.map((n) => (
               <SelectItem key={n} value={String(n)}>
-                {t("{count} / page", { count: n })}
+                {n} {ui("screen.785e3cd53901f4")}
               </SelectItem>
             ))}
           </SelectContent>
@@ -343,7 +359,7 @@ export default function LLMRecordsPage() {
               recEnabled ? "text-foreground" : "text-muted-foreground",
             )}
           >
-            {recEnabled ? t("Recording") : t("Off")}
+            {recEnabled ? ui("screen.2224a30ee2cdf9") : ui("screen.6744b4c6a9aa00")}
           </label>
         </div>
 
@@ -356,7 +372,7 @@ export default function LLMRecordsPage() {
             size="icon"
             className="size-8"
             disabled={page <= 0}
-            onClick={() => dispatch({ type: "pagination/pageChanged", page: page - 1 })}
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
           >
             <ChevronLeftIcon />
           </Button>
@@ -368,7 +384,7 @@ export default function LLMRecordsPage() {
             size="icon"
             className="size-8"
             disabled={page + 1 >= totalPages}
-            onClick={() => dispatch({ type: "pagination/pageChanged", page: Math.min(totalPages - 1, page + 1) })}
+            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
           >
             <ChevronRightIcon />
           </Button>
@@ -382,14 +398,14 @@ export default function LLMRecordsPage() {
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
-                  <TableHead className="w-[130px]">{t("Time")}</TableHead>
-                  <TableHead className="w-[60px]">{t("Task")}</TableHead>
-                  <TableHead className="w-[90px]">{t("Worker")}</TableHead>
-                  <TableHead className="w-[100px]">{t("Profile")}</TableHead>
-                  <TableHead className="w-[140px]">{t("Model")}</TableHead>
-                  <TableHead className="w-[70px]">{t("Latency")}</TableHead>
-                  <TableHead className="w-[90px]">{t("Tokens")}</TableHead>
-                  <TableHead className="w-[60px]">{t("Status")}</TableHead>
+                  <TableHead className="w-[130px]">{ui("screen.8b6ff498515bcc")}</TableHead>
+                  <TableHead className="w-[60px]">{ui("screen.5253040db8643c")}</TableHead>
+                  <TableHead className="w-[90px]">Worker</TableHead>
+                  <TableHead className="w-[100px]">Profile</TableHead>
+                  <TableHead className="w-[140px]">Model</TableHead>
+                  <TableHead className="w-[70px]">{ui("screen.18045b8c40f135")}</TableHead>
+                  <TableHead className="w-[90px]">Tokens</TableHead>
+                  <TableHead className="w-[60px]">{ui("screen.6320b4a8722a85")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -402,9 +418,7 @@ export default function LLMRecordsPage() {
                 ) : records.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                      {!recKnown || recEnabled
-                        ? t("No LLM call records yet")
-                        : t("LLM call recording is off. Turn on the Recording toggle above to start capturing calls.")}
+                      {ui("screen.d4b9daf8e0b415")}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -412,10 +426,10 @@ export default function LLMRecordsPage() {
                     <TableRow
                       key={rec.id}
                       className={cn("cursor-pointer", selected?.id === rec.id && "bg-accent hover:bg-accent")}
-                      onClick={() => selectRecord(rec)}
+                      onClick={() => setSelected(rec)}
                     >
                       <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {formatShortDateTime(rec.ts)}
+                        {fmtTime(rec.ts, ui)}
                       </TableCell>
                       <TableCell className="text-xs font-mono text-muted-foreground">
                         {rec.task_id ? `#${rec.task_id}` : "-"}
@@ -438,17 +452,17 @@ export default function LLMRecordsPage() {
                       </TableCell>
                       <TableCell>
                         <span className="text-xs">
-                          {formatTokens(rec.input_tokens)} / {formatTokens(rec.output_tokens)}
+                          {fmtTokens(rec.input_tokens)} / {fmtTokens(rec.output_tokens)}
                         </span>
                       </TableCell>
                       <TableCell>
                         {rec.status === "ok" ? (
                           <Badge variant="secondary" className="text-xs text-emerald-600">
-                            {t("OK")}
+                            OK
                           </Badge>
                         ) : (
                           <Badge variant="destructive" className="text-xs">
-                            {t("Error")}
+                            Error
                           </Badge>
                         )}
                       </TableCell>
@@ -476,39 +490,36 @@ export default function LLMRecordsPage() {
               </Badge>
               {selected.task_id && (
                 <Badge variant="outline" className="text-xs font-mono">
-                  {t("Task #{id}", { id: selected.task_id })}
+                  {ui("screen.e5b1cc0dc459e5")}
+                  {selected.task_id}
                 </Badge>
               )}
-              <span className="text-xs text-muted-foreground">{formatShortDateTime(selected.ts)}</span>
+              <span className="text-xs text-muted-foreground">{fmtTime(selected.ts, ui)}</span>
               <span className={cn("text-xs", selected.latency_ms > 30000 && "text-amber-500")}>
                 {fmtLatency(selected.latency_ms)}
               </span>
               {selected.status === "ok" ? (
                 <Badge variant="secondary" className="text-xs text-emerald-600">
-                  {t("OK")}
+                  OK
                 </Badge>
               ) : (
                 <Badge variant="destructive" className="text-xs">
-                  {t("Error")}
+                  Error
                 </Badge>
               )}
-              {/* Raw view toggle. Old records have no raw data; disable it rather than silently
-                  falling back, to avoid looking like "raw matches parsed". */}
+              {/* 原文视图开关。旧记录没有原文，此时禁用而非静默回退，避免看着像
+                  「原文与解析一致」。 */}
               <Button
                 variant={showRaw ? "secondary" : "ghost"}
                 size="sm"
                 className="ml-auto h-7 shrink-0 text-xs"
                 disabled={!hasRaw}
-                title={
-                  hasRaw
-                    ? t("View the raw HTTP actually exchanged with the provider")
-                    : t("This record was captured before the feature launched; no raw data")
-                }
-                onClick={() => dispatch({ type: "rawViewToggled" })}
+                title={hasRaw ? ui("screen.19f79173a59136") : ui("screen.c482170f4a8b54")}
+                onClick={() => setRawView((v) => !v)}
               >
-                {t("Raw")}
+                {ui("screen.354b28c8533345")}
               </Button>
-              <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={() => selectRecord(null)}>
+              <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={() => setSelected(null)}>
                 <XIcon />
               </Button>
             </div>
@@ -516,30 +527,36 @@ export default function LLMRecordsPage() {
             <div className="grid min-h-0 flex-1 grid-cols-2 divide-x">
               <div className="flex min-h-0 min-w-0 flex-col">
                 <div className="flex items-center gap-2 border-b py-0.5 pr-1.5 pl-3 text-[11px] font-medium text-muted-foreground">
-                  <span>{showRaw ? t("Request · raw") : t("Request")}</span>
+                  <span>Request{showRaw && ui("screen.9dfd168391d829")}</span>
                   <CopyButton text={reqText || ""} />
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
                   {detailLoading ? (
                     <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
                       <Loader2Icon className="size-3.5 animate-spin" />
-                      {t("Loading…")}
+                      {ui("screen.44acd119459d6d")}
                     </div>
                   ) : (
-                    <pre className="p-3 font-mono text-xs break-all whitespace-pre-wrap">{reqText || t("(empty)")}</pre>
+                    <pre className="p-3 font-mono text-xs break-all whitespace-pre-wrap">
+                      <HttpPacketSyntax
+                        raw={reqText || ""}
+                        lineNumbers={false}
+                        emptyFallback={ui("screen.fa8bc5e925f9f7")}
+                      />
+                    </pre>
                   )}
                 </div>
               </div>
               <div className="flex min-h-0 min-w-0 flex-col">
                 <div className="flex items-center gap-2 border-b py-0.5 pr-1.5 pl-3 text-[11px] font-medium text-muted-foreground">
-                  <span>{showRaw ? t("Response · raw (SSE)") : t("Response")}</span>
+                  <span>Response{showRaw && ui("screen.0513fa2ad8e0e3")}</span>
                   <CopyButton text={respText || ""} />
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
                   {detailLoading ? (
                     <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
                       <Loader2Icon className="size-3.5 animate-spin" />
-                      {t("Loading…")}
+                      {ui("screen.44acd119459d6d")}
                     </div>
                   ) : (
                     <pre
@@ -548,7 +565,11 @@ export default function LLMRecordsPage() {
                         selected.status !== "ok" && "text-red-600 dark:text-red-400",
                       )}
                     >
-                      {respText || t("(empty)")}
+                      <HttpPacketSyntax
+                        raw={respText || ""}
+                        lineNumbers={false}
+                        emptyFallback={ui("screen.fa8bc5e925f9f7")}
+                      />
                     </pre>
                   )}
                 </div>
@@ -558,20 +579,18 @@ export default function LLMRecordsPage() {
         )}
       </div>
 
-      <AlertDialog open={deleteOpen} onOpenChange={(open) => dispatch({ type: "deleteDialogOpenChanged", open })}>
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t('Delete all LLM conversations for task "{task}"?', { task: pickedTask })}
+              {ui("screen.07cd328d25850f")}
+              {pickedTask}
+              {ui("screen.a5ccec9d6c5f26")}
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                "This will permanently delete all LLM call records for this task (including raw requests/responses). This action cannot be undone.",
-              )}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{ui("screen.ff46200f4c43e8")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{ui("screen.2cd0f3be8738a8")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
@@ -580,7 +599,7 @@ export default function LLMRecordsPage() {
               disabled={deleting}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {deleting ? t("Deleting…") : t("Confirm delete")}
+              {deleting ? ui("screen.5e8e7af57abbcb") : ui("screen.a3ea3c17b401bd")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
