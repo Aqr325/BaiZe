@@ -87,6 +87,9 @@ web/stage-test/
 
 # Local binaries / logs / scan data (not source)
 *.exe
+*.exe.bak
+*.bak
+BAIZE
 *.log
 api-recon-scan.json
 mcp-servers/hexstrike-ai/hexstrike_server.py
