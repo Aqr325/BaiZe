@@ -95,12 +95,9 @@ BAIZE
 api-recon-scan.json
 mcp-servers/hexstrike-ai/hexstrike_server.py
 mcp-servers/hexstrike-ai/hexstrike_mcp.py
-knowledge/data/cwe.json
-knowledge/data/attack.json
 docs/白泽-skills体检-skillspector-2026-11-23.md
 mcp-servers/hexstrike-ai/assets/
 mcp-servers/
 release/
 egress-guard/
-knowledge/
 server/scenario_decisions.log

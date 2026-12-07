@@ -27,6 +27,17 @@ const opsecPromptBlock = `【OPSEC 准则（硬约束，仅次于授权范围和
 - OPSEC 不扩大授权范围；目标、主机、端口、路径或账号不在授权范围内时不得访问。
 - 请求和响应是否留痕由平台代理和浏览器负责；不要额外复制完整请求头、Cookie 或响应正文。`
 
+// vulnIntelPromptBlock is code-owned (like opsecPromptBlock): appended after the
+// DB-editable body so a user prompt edit cannot silently disable vulnerability-
+// library-driven hunting. Without this the new tools exist but rarely get called.
+const vulnIntelPromptBlock = `【漏洞库驱动挖洞（硬约束）】
+- 拿到目标指纹（框架/中间件/产品/版本/参数行为）后，动手构造 payload 前必须先查漏洞库：
+  1) vuln_lookup 用产品名/厂商/版本或 CVE 号查已知被利用漏洞（离线 CISA KEV + 实时 NVD/KEV/GHSA）；
+  2) knowledge_lookup 用 source=wstg / cwe / attack 把现象映射成标准测试用例与弱点编号。
+- 查库结果只是线索，不是结论：必须回到靶机验证，能否触发以目标真实响应为准；CVE 命中不等于目标存在该漏洞。
+- 派意图/记录发现时附上用到的 CVE / CWE / WSTG / ATT&CK 编号，便于复盘与去重。
+- 库里查不到就退回指纹驱动的手工测试，不要为了凑 CVE 编号臆造结论。`
+
 // Prompt-variable structs — fields mirror each agent's catalog (docs §5a) so a
 // user template referencing a catalog variable renders; referencing anything else
 // fails template execution and falls back to the built-in default.

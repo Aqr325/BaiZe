@@ -86,7 +86,12 @@ func chatWorkDirSpec(workDir string) string {
 // chatSystem renders the DB-managed prompt body for agentKey. Custom agents have
 // no per-key in-code default, so DefaultAssistantPrompt is the render fallback.
 func chatSystem(agentKey, dataDir, workDir string) string {
-	return renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()}) + chatWorkDirSpec(workDir)
+	sys := renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()}) + chatWorkDirSpec(workDir)
+	// 独立渗透 agent 也走漏洞库驱动（代码拥有的尾块，数据库编辑提示词删不掉）。
+	if agentKey == "pentest" {
+		sys += vulnIntelPromptBlock
+	}
+	return sys
 }
 
 // chatVars carries the runtime variables a custom agent's prompt may reference.

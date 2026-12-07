@@ -80,3 +80,29 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 		t.Fatalf("worker without proxy must NOT inject trafficTool: %q", noProxy)
 	}
 }
+
+// TestVulnIntelPromptBlockIsCodeOwned verifies the vulnerability-library
+// discipline is appended even when a user edits the DB-stored prompt body —
+// otherwise the new vuln_lookup/knowledge_lookup tools would stay dormant.
+func TestVulnIntelPromptBlockIsCodeOwned(t *testing.T) {
+	t.Cleanup(func() { PromptOverride = nil })
+	PromptOverride = func(k string) (string, bool) { return "USER BODY", true }
+	for name, sys := range map[string]string{
+		"planner":   plannerSystem("g", "/data", "/data", 0),
+		"worker":    workerSystem("", "", "/data", "/data", 0),
+		"mainagent": mainAgentSystem("g", "/data", "/data", 0),
+		"pentest":   chatSystem("pentest", "/data", "/data"),
+	} {
+		if !strings.HasPrefix(sys, "USER BODY") {
+			t.Errorf("%s: user prompt body not honored: %q", name, sys)
+		}
+		if !strings.Contains(sys, "漏洞库驱动挖洞") || !strings.Contains(sys, "vuln_lookup") || !strings.Contains(sys, "knowledge_lookup") {
+			t.Errorf("%s: code-owned vuln-library block missing: %q", name, sys)
+		}
+	}
+	// A generic chat agent must NOT get the pentest-only block.
+	PromptOverride = nil
+	if generic := chatSystem("assistant", "/data", "/data"); strings.Contains(generic, "漏洞库驱动挖洞") {
+		t.Errorf("generic chat agent should not get the vuln-library block: %q", generic)
+	}
+}
