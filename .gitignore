@@ -88,6 +88,7 @@ web/stage-test/
 # Local binaries / logs / scan data (not source)
 *.exe
 *.exe.bak
+*.exe~
 *.bak
 BAIZE
 *.log
