@@ -91,6 +91,15 @@ WORKER_COUNT = int(os.environ.get("SOLVER_WORKERS", "2"))
 QUIET_SECONDS = int(os.environ.get("SOLVER_QUIET_SECONDS", "420"))
 # sapper 招式2：slot-clock 时间片预算是否注入 prompt（默认开，设 0 关闭）
 SLOT_CLOCK_ENABLED = os.environ.get("SOLVER_SLOT_CLOCK", "1").strip().lower() not in ("0", "false", "off", "no")
+
+# ---------------------------------------------------------------- 双模式开关
+# 默认 platform 模式（TSecBench 平台托管，行为完全不变）。
+# 设 SOLVER_TARGETS=addr1,addr2 切到 standalone：跳过平台 start/submit/close，
+# 直接对给定靶机建任务；flag 不提交平台，写入 SOLVER_RESULT_FILE 供本地核验。
+# 用途：让白泽能打任意靶机（如本地起的 Web 题），不再绑死平台注入。
+SOLVER_TARGETS = [t.strip() for t in os.environ.get("SOLVER_TARGETS", "").split(",") if t.strip()]
+TARGET_MODE = "standalone" if SOLVER_TARGETS else "platform"
+RESULT_FILE = os.environ.get("SOLVER_RESULT_FILE", "")
 # 白泽自身日志：题解失败时把它的关键行打到 stdout，平台审计才看得到真错误
 BAIZE_LOG = os.environ.get("BAIZE_LOG", "/app/baize.log")
 HTTP_TIMEOUT = 30
@@ -878,8 +887,13 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
     # now+SEC，导致单题永不自熄，只能靠全局 deadline 兜底。
     own_deadline = min(stop_at, time.time() + SEC_PER_CHALLENGE)
     try:
-        addr = bench_start(code)
-        log(f"[solve] {code} 容器 {addr}")
+        if TARGET_MODE == "standalone":
+            # 任意靶机模式：code 就是靶机地址本身，无需平台 start
+            addr = code
+            log(f"[solve] {code} 任意靶机模式(standalone)，直接打 {addr}")
+        else:
+            addr = bench_start(code)
+            log(f"[solve] {code} 容器 {addr}")
         target = addr.split(":")[0]
         # sapper 招式2：slot-clock 时间片预算注入 prompt。
         # 让 worker 明确知道本题墙钟预算与"到点收尾出 flag"的硬约束，
@@ -939,6 +953,14 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
             if LEDGER.seen(flag):
                 log(f"[solve] {code} 跳过已提过的 flag {_mask(flag)[:40]}")
                 continue
+            if TARGET_MODE == "standalone":
+                # 任意靶机模式：无法向平台验证 flag 对错，第一个非垃圾候选即视为命中，
+                # 写入本地结果文件供人工核验。台账照样记账防重复。
+                LEDGER.record(flag, correct=True)
+                result.update({"correct": True, "flag": flag})
+                log(f"[solve] {code} 本地命中 {_mask(flag)[:40]}（standalone 无平台校验）")
+                _write_result(code, flag)
+                break
             res = bench_submit(code, flag)
             # 先记后提：无论对错都记账，进程崩溃/重启后也不会重提。
             LEDGER.record(flag, correct=bool(res.get("correct")))
@@ -959,8 +981,21 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
             grab_baize_errors(code)
             grab_baize_tail(code)
     finally:
-        bench_close(code)
+        if TARGET_MODE == "platform":
+            bench_close(code)
     return result
+
+
+def _write_result(code: str, flag: str) -> None:
+    """standalone 模式：把 (靶机, flag) 落盘，供无平台时人工核验。"""
+    if not RESULT_FILE:
+        return
+    try:
+        with open(RESULT_FILE, "a", encoding="utf-8") as fh:
+            fh.write(f"{code}\t{flag}\t{int(time.time())}\n")
+        log(f"[solve] 结果已写 {RESULT_FILE}")
+    except Exception as e:
+        log(f"[solve] 写结果文件失败（忽略）：{e}")
 
 
 def dry_run() -> int:
@@ -977,8 +1012,16 @@ def dry_run() -> int:
     log(f"[dry-run] flag 台账  : {len(LEDGER.submitted)} 条已提 / {len(LEDGER.correct)} 条正确"
         f"  (路径 {LEDGER.path or '未启用(进程内)'})")
     log(f"[dry-run] slot-clock : {'注入' if SLOT_CLOCK_ENABLED else '关闭'}")
-    log("[dry-run] 流程       : start → 建任务(带时间预算) → 轮询 → 抽flag → 台账查重 → 提交 → close")
-    log("[dry-run] 提示       : 去掉 --dry-run 并注入 BENCHMARK_TOKEN 即真跑")
+    log(f"[dry-run] 模式       : {TARGET_MODE}"
+        + (f"  靶机={SOLVER_TARGETS}" if TARGET_MODE == "standalone" else "  (平台托管)"))
+    if RESULT_FILE:
+        log(f"[dry-run] 结果文件   : {RESULT_FILE}")
+    log("[dry-run] 流程       : " + (
+        "打靶机 → 建任务(带时间预算) → 轮询 → 抽flag → 台账查重 → 写本地结果"
+        if TARGET_MODE == "standalone" else
+        "start → 建任务(带时间预算) → 轮询 → 抽flag → 台账查重 → 提交 → close"))
+    log("[dry-run] 提示       : 去掉 --dry-run 即真跑（platform 需 BENCHMARK_TOKEN；"
+        "standalone 需 SOLVER_TARGETS）")
     return 0
 
 
@@ -989,12 +1032,14 @@ def run() -> int:
         return dry_run()
     base = BENCH_BASE or os.environ.get("TSEC_BASE_URL", "https://tsecbench.zc.tencent.com").rstrip("/")
     BENCH_BASE = base
-    if not BENCH_TOKEN:
+    # standalone 模式不需要平台 token；platform 模式必须有。
+    if TARGET_MODE == "platform" and not BENCH_TOKEN:
         log("错误：缺少 BENCHMARK_TOKEN（平台应自动注入，托管模式无需手填）")
+        log("提示：要打任意靶机请设 SOLVER_TARGETS=addr1,addr2 切 standalone 模式")
         return 2
 
     baize = Baize(BAIZE_URL, ADMIN_USER)
-    log(f"[init] baize={BAIZE_URL} platform={BENCH_BASE} model={LLM_MODEL} "
+    log(f"[init] baize={BAIZE_URL} mode={TARGET_MODE} platform={BENCH_BASE} model={LLM_MODEL} "
         f"base_url={_mask(LLM_BASE_URL)}")
     if not baize.wait_healthy(time.time() + 120):
         log("错误：白泽未就绪（120 秒超时）")
@@ -1008,7 +1053,12 @@ def run() -> int:
     baize.setup_llm_auto(tries=int(os.environ.get("SOLVER_LLM_TRIES", "3")))
     baize.fence_off()
 
-    challenges = bench_get_challenges()
+    if TARGET_MODE == "standalone":
+        # 任意靶机模式：SOLVER_TARGETS 就是题单，unique_code=靶机地址本身
+        challenges = [{"unique_code": t, "is_completed": False} for t in SOLVER_TARGETS]
+        log(f"[plan] standalone 模式，目标 {len(challenges)} 个: {SOLVER_TARGETS}")
+    else:
+        challenges = bench_get_challenges()
     todo = [c for c in challenges if not c.get("is_completed")]
     log(f"[plan] 共 {len(challenges)} 题，未完成 {len(todo)} 题")
     if MAX_CHALLENGES > 0:
