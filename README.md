@@ -36,16 +36,49 @@
 
 依赖 **PostgreSQL**；探索需配置 **LLM**（`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`，或在 UI「系统配置 → LLM」里配）。
 
-### 方式一：一键安装脚本（Linux）
+> 📖 **详细教程**：[`docs/白泽安装教程.md`](docs/白泽安装教程.md)（全平台 · 4 种方式 · 验证清单）· [`docs/白泽Linux命令行安装启动教程.md`](docs/白泽Linux命令行安装启动教程.md)（Linux 服务器 · 依赖→建库→配置→systemd 常驻→验证，命令可直接复制）
+
+### 本分支安装路径现状
+
+| 方式 | 状态 | 说明 |
+|---|---|---|
+| **源码编译** | ✅ 已实测 | `go build ./cmd/baize`，v0.3.58 实测跑通 |
+| **Release 二进制** | ✅ 已实测 | `baize` / `baize.exe` 可独立启动 |
+| **Docker Compose** | ⚠️ 当前损坏 | `build.sh`（Docker 构建路径）仍指向 `./cmd/artex`（空目录） |
+| **一键脚本 `install.sh`** | ⚠️ 当前损坏 | 同上，仍编译 `./cmd/artex` |
+
+> ⚠️ **fork 遗留问题**：入口已从 `cmd/artex` 重命名为 `cmd/baize`，但 `build.sh` / `install.sh` / `update.sh` / `start.sh` / `start.bat` 未同步改名。一行修复：
+>
+> ```bash
+> sed -i 's#cmd/artex#cmd/baize#g' build.sh install.sh update.sh
+> sed -i 's/-o artex/-o baize/g; s#./artex#./baize#g' install.sh update.sh start.sh
+> sed -i 's/artex.exe/baize.exe/g' start.bat
+> ```
+
+### 方式一：源码编译（推荐 · 已实测）
 
 ```bash
 git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
-./install.sh
+# 1) 前端静态导出
+cd web && npm ci && npm run build:static && cd ..
+# 2) 填充内嵌目录（缺这一步编译出的二进制没有 UI，打开是白屏）
+mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist
+# 3) 编译（-tags embedui 才内嵌前端；本 fork 入口是 ./cmd/baize）
+CGO_ENABLED=0 go build -tags embedui -o baize ./cmd/baize
 ```
 
-脚本检测/自动装 Docker，让你选 **① 全部 Docker** 或 **② 本地编译运行**。装好后打开 **http://localhost:8787**，首次进 `/setup` 设置管理员密码（≥8 位）。
+### 方式二：预编译二进制（Releases · 已实测）
 
-### 方式二：Docker Compose（手动）
+到 [Releases](https://github.com/Aqr325/BaiZe/releases) 下载对应平台产物（`baize` / `baize.exe`），直接运行：
+
+```bash
+cp config.example.json config.json   # 填好 database 连接
+./baize -addr 127.0.0.1:8787 -proxy ""     # → http://127.0.0.1:8787
+```
+
+> ⚠️ **请用 `-addr` / `-proxy` 直跑二进制**，不要依赖 zip 里的 `start.sh` / `start.bat`——它们仍查找 `artex` / `artex.exe`，与本分支的 `baize` 产物名不符。
+
+### 方式三：Docker Compose（⚠️ 先修 §方式零 的改名）
 
 ```bash
 git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
@@ -53,30 +86,16 @@ cp .env.example .env          # 填 POSTGRES_PASSWORD，可选 ANTHROPIC_API_KEY
 docker compose up -d          # → http://localhost:8787
 ```
 
-镜像含常用工具（ripgrep/curl/vim/npm/nmap…），`./skills` 与 `./data` 绑定挂载持久化，支持 `linux/amd64` 与 `linux/arm64`。
+镜像含常用工具（ripgrep/curl/vim/npm/nmap…），`./skills` 与 `./data` 绑定挂载持久化，支持 `linux/amd64` 与 `linux/arm64`。**注意**：Docker 部署是唯一的**非特权执行者隔离**支持路径（`-exec-uid/-exec-gid`），承载真实目标的部署应优先选它。
 
-### 方式三：预编译二进制（Releases）
-
-到 [Releases](https://github.com/Aqr325/BaiZe/releases) 下载对应平台 zip，解压得到 `baize`（Windows 为 `baize.exe`）+ `start.sh`/`start.bat` + `skills/` + `config.example.json`：
+### 方式四：一键安装脚本（⚠️ 当前损坏，待改名修复）
 
 ```bash
-cp config.example.json config.json   # 填好 database 连接
-./start.sh                           # → http://localhost:8787
+git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
+./install.sh        # ⚠️ 当前会报 no Go files in ./cmd/artex
 ```
 
-> 请用 `start.sh` / `start.bat` 启动，不要直接跑 `./baize`——它是守护脚本，页面的一键更新靠它完成换装。
-
-### 方式四：从源码编译单二进制
-
-```bash
-# 1) 前端静态导出
-cd web && npm ci && npm run build:static && cd ..
-# 2) 创建并填充内嵌目录
-mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist
-# 3) 编译（-tags embedui 才内嵌前端）
-CGO_ENABLED=0 go build -tags embedui -o baize ./cmd/baize
-./start.sh
-```
+脚本检测/自动装 Docker，让你选 **① 全部 Docker** 或 **② 本地编译运行**；修复改名后行为同上。
 
 ### 关键运行参数
 
@@ -92,7 +111,7 @@ CGO_ENABLED=0 go build -tags embedui -o baize ./cmd/baize
 
 ## 3 分钟上手
 
-1. 浏览器打开 `http://<host>:8787` → 首次进入 `/setup` 初始化管理员密码（≥8 位）；
+1. 浏览器打开 `http://<host>:8787` → 首次进入 **`/setup`**：填入启动日志里的一次性 **setup token**（`journalctl -u baize.service | grep -i setup`），用户名 **`ARTEX`**，设 ≥12 位管理员密码；
 2. 「系统配置 → LLM」配模型通道（Anthropic / OpenAI / 兼容网关；**≥2 通道 + 轮询更稳**）；
 3. 新建任务，给一句话目标（如「测试 example.com 的外网暴露面」）；
 4. 人随时可对话纠偏、暂停意图、人工审批——agent 只推它该推的方向。
@@ -174,13 +193,19 @@ agent 拿意图 → vuln_lookup 查 XXE / CVE → 命中库 → 构造 payload �
 | 命令拦截 | `/intercept` | 工具执行前拦截规则（`rm -rf`/`mkfs`/`dd` 等禁用） |
 | 系统配置 | `/system/settings` | LLM 通道、领域工具开关、版本与更新、MCP、Basic Auth |
 
-| Tasks | Findings |
+| 仪表盘 | 数据洞察 |
 | :---: | :---: |
-| ![Tasks](screenshots/tasks.png) | ![Findings](screenshots/findings.png) |
+| ![白泽 仪表盘总览](screenshots/dashboard.png) | ![白泽 数据洞察](screenshots/insights.png) |
 
-| Asset coverage | Traffic recording |
+| 渗透报告 | MCP 工具服务器 |
 | :---: | :---: |
-| ![Asset coverage](screenshots/assets_test.png) | ![Traffic](screenshots/traffic.png) |
+| ![白泽 渗透报告](screenshots/report.png) | ![白泽 MCP](screenshots/mcp.png) |
+
+| 任务对比 / 复盘 | Obsidian 知识库 |
+| :---: | :---: |
+| ![白泽 任务对比](screenshots/compare.png) | ![白泽 Obsidian 知识库](screenshots/obsidian.png) |
+
+> 其余界面截图见 [`screenshots/`](screenshots/)（记忆库 / 群聊 / 子代理等）；所有截图均为白泽实际运行界面。
 
 ---
 
@@ -284,10 +309,13 @@ curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/version   #
 
 ## 文档索引
 
+- **安装教程（全平台）**：[`docs/白泽安装教程.md`](docs/白泽安装教程.md)
+- **Linux 命令行安装 + systemd 常驻**：[`docs/白泽Linux命令行安装启动教程.md`](docs/白泽Linux命令行安装启动教程.md)
 - 使用教程：`docs/白泽使用教程-2026-12-04.md`
 - 漏洞库驱动挖洞：`docs/漏洞库驱动挖洞.md`
 - 单域名渗透操作动线：`docs/白泽单域名渗透操作动线-2026-12-04.md`
 - 架构：`docs/ARCHITECTURE.md` · 运维：`docs/OPS.md` · 沙箱：`docs/SANDBOX.md`
+- 本地 systemd 部署：`docs/local-systemd-deployment.md`
 - 证据链方法论：`docs/evidence-chain-methodology.md`
 - 三道观测闸门：`docs/智能体安全-白泽三道观测闸门.md`
 - TSecBench 评测：`docs/TSecBench评测-围栏全关与五项风险-2026-12-04.md`
