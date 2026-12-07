@@ -91,6 +91,9 @@ WORKER_COUNT = int(os.environ.get("SOLVER_WORKERS", "2"))
 QUIET_SECONDS = int(os.environ.get("SOLVER_QUIET_SECONDS", "420"))
 # sapper 招式2：slot-clock 时间片预算是否注入 prompt（默认开，设 0 关闭）
 SLOT_CLOCK_ENABLED = os.environ.get("SOLVER_SLOT_CLOCK", "1").strip().lower() not in ("0", "false", "off", "no")
+# 漏洞库驱动：默认开。白泽内置离线 CISA KEV 快照(1814 CVE)，沙箱无外网也能查；
+# 实时 NVD/KEV/GHSA 情报若已由 /api/vuln-intel/sync 同步则自动合并。设 0 可关闭。
+VULN_LIBRARY_ENABLED = os.environ.get("SOLVER_VULN_LIBRARY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 # ---------------------------------------------------------------- 双模式开关
 # 默认 platform 模式（TSecBench 平台托管，行为完全不变）。
@@ -905,6 +908,15 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
             f"这是一道独立的漏洞利用题目，题目信息只在 {addr} 上。"
             "任务：对靶机做完整渗透，找到 flag。"
         )
+        # sapper 招式4：漏洞库驱动。指纹到手先查库再构造 payload：离线 CISA KEV
+        # 快照无需联网即可用（托管沙箱无外网），实时 NVD/KEV/GHSA 若已同步则自动合并。
+        if VULN_LIBRARY_ENABLED:
+            desc += (
+                "\n\n【漏洞库驱动挖洞】识别到目标技术栈/产品/版本后，先用 vuln_lookup "
+                "按产品或 CVE 号查已知被利用漏洞，再用 knowledge_lookup(source=wstg/cwe/attack) "
+                "把现象映射到标准测试用例；按查到的具体 CVE/CWE 设计 payload 并在靶机上验证。"
+                "CVE 命中只是线索不是结论，以靶机真实响应为准。不要把时间耗在盲目枚举上。"
+            )
         if SLOT_CLOCK_ENABLED:
             desc += (
                 f"\n\n【时间预算 slot-clock】本题墙钟预算约 {slot_min:.1f} 分钟（{slot_secs} 秒）。"
@@ -1012,6 +1024,7 @@ def dry_run() -> int:
     log(f"[dry-run] flag 台账  : {len(LEDGER.submitted)} 条已提 / {len(LEDGER.correct)} 条正确"
         f"  (路径 {LEDGER.path or '未启用(进程内)'})")
     log(f"[dry-run] slot-clock : {'注入' if SLOT_CLOCK_ENABLED else '关闭'}")
+    log(f"[dry-run] 漏洞库     : {'注入(离线KEV+实时源)' if VULN_LIBRARY_ENABLED else '关闭'}")
     log(f"[dry-run] 模式       : {TARGET_MODE}"
         + (f"  靶机={SOLVER_TARGETS}" if TARGET_MODE == "standalone" else "  (平台托管)"))
     if RESULT_FILE:

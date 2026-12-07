@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -122,6 +123,64 @@ func (d *DB) TaskVulnIntel(ctx context.Context, taskID int64) ([]*VulnIntel, err
 		JOIN vuln_intel_task_links l ON l.intel_id = vuln_intel.id
 		WHERE l.task_id = $1
 		ORDER BY COALESCE(published, first_seen) DESC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*VulnIntel
+	for rows.Next() {
+		var v VulnIntel
+		if err := scanVulnIntel(rows, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, &v)
+	}
+	return out, rows.Err()
+}
+
+// VulnIntelStore exposes the live vulnerability-intel feed to agent tools.
+// It is reached via AssetStore (which every task-bearing ToolSet already has),
+// so no new wiring is needed on planner/worker/mainagent.
+type VulnIntelStore struct{ db *DB }
+
+// VulnIntel returns a read-only handle to the vuln_intel table. Nil-safe: a
+// scoped AssetStore built from a transaction still carries its parent DB.
+func (s *AssetStore) VulnIntel() *VulnIntelStore {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return &VulnIntelStore{db: s.db}
+}
+
+// Search finds live intel by CVE id (exact match wins) or by keywords over
+// cve_id/title/description using ILIKE. An empty/unpopulated table simply
+// returns an empty slice; callers must fail open to the offline KEV layer.
+func (s *VulnIntelStore) Search(ctx context.Context, query string, limit int) ([]*VulnIntel, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	// Exact CVE id first — a precise query should win over keyword noise.
+	row := s.db.QueryRowContext(ctx, `SELECT `+vulnIntelCols+` FROM vuln_intel WHERE cve_id = $1`, strings.ToUpper(q))
+	var exact VulnIntel
+	if err := scanVulnIntel(row, &exact); err == nil {
+		return []*VulnIntel{&exact}, nil
+	}
+	like := "%" + strings.ToLower(q) + "%"
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+vulnIntelCols+` FROM vuln_intel
+		WHERE lower(cve_id) LIKE $1 OR lower(title) LIKE $1 OR lower(description) LIKE $1
+		ORDER BY
+			CASE lower(COALESCE(severity,'')) WHEN 'critical' THEN 4 WHEN 'high' THEN 3
+			         WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC,
+			COALESCE(published, first_seen) DESC
+		LIMIT $2`, like, limit)
 	if err != nil {
 		return nil, err
 	}
