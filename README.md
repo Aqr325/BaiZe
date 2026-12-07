@@ -1,1245 +1,299 @@
 <div align="center">
 
-<img src="web/public/logo.svg" width="84" alt="ARTEX logo" />
+<img src="web/public/logo.svg" width="96" alt="白泽 BaiZe logo" />
 
-# ARTEX
+# 白泽 · BaiZe
 
-**Autonomous penetration testing that keeps its receipts.**
+**LLM 多 Agent 自主渗透测试系统 · Autonomous penetration testing that keeps its receipts.**
 
+给一句话目标，它自动完成「目标拆解 → 侦察 → 漏洞挖掘 → 验证 → 报告」全流程；人随时可以对话纠偏、暂停意图、人工审批。每一项发现都锚定在证明它的资产与流量证据上。
 
-Self-hosted multi-agent offensive security. A planner explores, workers run real tools,
-and every finding stays bound to the assets and HTTP traffic that prove it.
+[![Release](https://img.shields.io/github/v/release/Aqr325/BaiZe?label=release&color=6b34db)](https://github.com/Aqr325/BaiZe/releases)
+[![License](https://img.shields.io/github/license/Aqr325/BaiZe?color=6b34db)](LICENSE)
+[![Go](https://img.shields.io/github/go-mod/go-version/Aqr325/BaiZe?color=6b34db)](go.mod)
 
-[![Release](https://img.shields.io/github/v/release/BaaRai/ARTEX?label=release&color=6b34db)](https://github.com/BaaRai/ARTEX/releases)
-[![License](https://img.shields.io/github/license/BaaRai/ARTEX?color=6b34db)](LICENSE)
-[![CI](https://github.com/BaaRai/ARTEX/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BaaRai/ARTEX/actions/workflows/ci.yml)
-[![Go](https://img.shields.io/github/go-mod/go-version/BaaRai/ARTEX?color=6b34db)](go.mod)
-[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
-
-[Quick start](#quick-start) · [Install guide](INSTALL.md) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Installation](#installation) · [Configuration](#configuration) · [Security](SECURITY.md)
-
-[![Join us on Discord](https://img.shields.io/badge/JOIN%20US%20ON-DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
+[快速开始](#快速开始) · [3 分钟上手](#3-分钟上手) · [核心工作流](#核心工作流) · [漏洞库驱动挖洞](#漏洞库驱动挖洞-v0358) · [界面](#界面速览) · [配置](#配置详解) · [安全边界与合规](#安全边界与合规)
 
 </div>
 
 ---
 
-ARTEX is a self-hosted, LLM-driven penetration testing platform. It is not a chat wrapper around
-a scanner: a planner splits a goal into intents, workers execute them with real tools, and the
-results are written back into **two linked graphs**: one for what you know about the target, one
-for how the test is progressing. Every finding can carry the captured request and response that
-justify it, and every autonomous action passes through scope rules, approval gates and budgets.
+白泽是一套**自托管、LLM 驱动**的渗透测试平台。它不是包在扫描器外面的聊天壳：一个 **planner** 把目标拆成意图，多个 **worker** 用真实工具执行，结果写回**两张相互咬合的图**——一张是"关于目标你知道了什么"（资产图），一张是"测试推进到哪了"（探索图）。每一项发现都能携带证明它的请求与响应，每一次自主行动都要穿过**范围规则、审批闸门与预算**。
 
-- **It explores, it doesn't chat.** Goal decomposition, intent dispatch, worker execution and
-  write-back form a closed loop that keeps advancing until the goal is proven.
-- **Two graphs, one audit trail.** The shared asset graph says *what exists*; the per-task
-  exploration graph says *what was tried, what it produced, and why*. Anchors link the two.
-- **Findings with evidence.** A recording MITM proxy and a browser extension capture real traffic;
-  findings, evidence quotes and retests are tied to the exact request/response.
-- **Autonomy with brakes.** Human-in-the-loop approvals, argv-prefix rules, scope/deny gates,
-  token and turn budgets, a target noise governor, and prompt-injection framing on tool output.
-- **Self-hosted and model-agnostic.** One Go binary with the Next.js UI embedded, PostgreSQL,
-  your own Anthropic/OpenAI-compatible endpoint, or a local Ollama.
+- **它探索，它不闲聊。** 目标拆解 → 意图派发 → worker 执行 → 写回，形成不断推进的闭环，直到目标被证明。
+- **双图，一条审计链。** 资产图说*有什么*；探索图说*试了什么、产出什么、为什么*。锚点把两者缝合。
+- **带证据的发现。** 记录型 MITM 代理 + 浏览器扩展捕获真实流量；发现、证据引用与复测绑定到确切的请求/响应。
+- **带刹车的自主性。** 人在环路审批、argv 前缀规则、scope/deny 闸门、token 与回合预算、目标噪声治理、工具输出的提示注入框架。
+- **自托管、模型无关。** 一个 Go 单二进制（前端内嵌）+ PostgreSQL，接你自己的 Anthropic / OpenAI 兼容端点，或本地 Ollama。
 
 ---
 
-> **Installing ARTEX for the first time?** [INSTALL.md](INSTALL.md) has the three-command Docker
-> setup, the first login with the setup token, and fixes for the most common installation errors.
-
-## Quick start
-
-```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (and optionally an LLM key)
-docker compose up -d --build    # builds from this checkout, starts PostgreSQL
-```
-
-Open **http://localhost:8787**. On the first visit `/setup` asks for the one-time setup token
-printed at startup:
-
-```bash
-docker compose logs artex | grep "Setup token"
-```
-
-> **On Docker Desktop for Windows or macOS**, add the Desktop overlay so agent isolation holds:
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build`. Without it the
-> `artex` container crash-loops on the isolation self-test. See
-> [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos).
-
-> Multi-arch release images (`linux/amd64`, `linux/arm64`) are published to GitHub Container
-> Registry at `ghcr.io/baarai/artex` from the next tagged release; v0.7.0 predates the publish
-> step. For pulling the prebuilt image and all other installation paths (script, binaries,
-> source, release archives), see [Installation](#installation).
+> ⚠️ **合规红线**：白泽仅供**个人学习、代码研究与本地隔离环境技术验证**使用，**严禁对任何线上系统或网站发起实际测试**（无论是否获得授权、是否为自有资产）。使用者须自行遵守所在国家/地区法律法规。详见[安全边界与合规](#安全边界与合规)。
 
 ---
 
-## Multi-provider workers
+## 快速开始
 
-In **System → LLM**, configure the profiles you want to use. In **System → Settings**,
-set the concurrent worker count to at least **2** before starting a task (the count
-applies to subsequently started tasks). In **System → Agents → Worker**, leave the
-model set to follow the task; a fixed Worker model takes precedence over rotation.
+依赖 **PostgreSQL**；探索需配置 **LLM**（`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`，或在 UI「系统配置 → LLM」里配）。
 
-When creating a task, select both profiles in **LLM config chain**, arrange their
-order, and enable **Enable multi-LLM worker rotation**. For an existing task, open
-its LLM config control, change the switch or profile order, and save.
+### 方式一：一键安装脚本（Linux）
 
-Rotation assigns successive worker intents A, B, A, B, regardless of completion
-order. Separate intents can run concurrently on different providers; each intent
-keeps its selected provider unless it fails over. Planner and other unbound roles
-continue using the task's current profile. Turning rotation off restores ordered
-task-level failover. An excluded provider is skipped, so an intent pinned to an
-exhausted profile falls back to the task's current profile instead of retrying it;
-rotation keeps cycling the whole list and does not rebalance around a dead provider.
-Saving the chain resets their failure state. Changes do not interrupt in-flight
-calls. The rotation cursor starts again after a server restart and saving the chain
-does not reset it; the profile order and switch remain persisted.
+```bash
+git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
+./install.sh
+```
 
-The task creation and `PUT /api/tasks/{id}/llm` APIs accept `llm_rotate: true` alongside
-the ordered `llm_profile_ids`. Omitting `llm_rotate` on an update preserves its value.
+脚本检测/自动装 Docker，让你选 **① 全部 Docker** 或 **② 本地编译运行**。装好后打开 **http://localhost:8787**，首次进 `/setup` 设置管理员密码（≥8 位）。
 
-## Screenshots
+### 方式二：Docker Compose（手动）
+
+```bash
+git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
+cp .env.example .env          # 填 POSTGRES_PASSWORD，可选 ANTHROPIC_API_KEY
+docker compose up -d          # → http://localhost:8787
+```
+
+镜像含常用工具（ripgrep/curl/vim/npm/nmap…），`./skills` 与 `./data` 绑定挂载持久化，支持 `linux/amd64` 与 `linux/arm64`。
+
+### 方式三：预编译二进制（Releases）
+
+到 [Releases](https://github.com/Aqr325/BaiZe/releases) 下载对应平台 zip，解压得到 `baize`（Windows 为 `baize.exe`）+ `start.sh`/`start.bat` + `skills/` + `config.example.json`：
+
+```bash
+cp config.example.json config.json   # 填好 database 连接
+./start.sh                           # → http://localhost:8787
+```
+
+> 请用 `start.sh` / `start.bat` 启动，不要直接跑 `./baize`——它是守护脚本，页面的一键更新靠它完成换装。
+
+### 方式四：从源码编译单二进制
+
+```bash
+# 1) 前端静态导出
+cd web && npm ci && npm run build:static && cd ..
+# 2) 创建并填充内嵌目录
+mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist
+# 3) 编译（-tags embedui 才内嵌前端）
+CGO_ENABLED=0 go build -tags embedui -o baize ./cmd/baize
+./start.sh
+```
+
+### 关键运行参数
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `-addr` | `:8787` | HTTP 监听地址（UI + REST API + SSE） |
+| `-data` | `data/`（可执行文件同级） | SQLite 存储目录（jwt.key / 探索图 / 证据等） |
+| `-proxy` | `127.0.0.1:8788` | 流量记录代理地址，`""` 关闭 |
+
+> 默认监听 `:8787` 即绑定**所有网卡**。请确认已启用 HTTP Basic Auth 并设强密码，或改用 `-addr 127.0.0.1:8787`，**勿直接暴露公网**（用 Nginx/Caddy 终止 TLS 反代）。
+
+---
+
+## 3 分钟上手
+
+1. 浏览器打开 `http://<host>:8787` → 首次进入 `/setup` 初始化管理员密码（≥8 位）；
+2. 「系统配置 → LLM」配模型通道（Anthropic / OpenAI / 兼容网关；**≥2 通道 + 轮询更稳**）；
+3. 新建任务，给一句话目标（如「测试 example.com 的外网暴露面」）；
+4. 人随时可对话纠偏、暂停意图、人工审批——agent 只推它该推的方向。
+
+---
+
+## 核心工作流
+
+### 一句话目标 → 可交付报告
+
+```
+给目标 → set_goals（每条带 criteria 可核验标准）
+   ↓ planner 唯一意图生成者：跨唤醒共享 todolist，按依赖逐步派发
+   ↓ worker 执行一条意图 → 写回双图 → 自动唤醒 planner（事件驱动闭环）
+   ↓ 侦察 → 漏洞挖掘 → 验证（对抗式自检：换身份/参数/客户端复现）
+   ↓ 证据绑定（baseline/proof/verification/supporting 四类流量证据，sha256 快照）
+   ↓ prove_goal 目标被证明
+   ↓ 报告导出（Word 封面·目录·页眉页脚·严重度着色·复测记录·流量证据·修复路线图 / Markdown / 批量一漏洞一 docx）
+```
+
+### 关键机制速览
+
+| 机制 | 说明 |
+|---|---|
+| **多 Agent 自主推进** | planner 唯一意图生成者 + worker 做完一条即停 + mainagent 接管对话/报告/即时任务；人在环路可随时纠偏 |
+| **目标闸门** | 还有目标未 `met` 时收官被拒；只有全部达成才落 `done`，否则终态一律 `timeout` 且三处如实标注 `x/y 目标` |
+| **双图架构** | 资产图（全局共享六类节点真值库 + 公司归属 + task_scope 授权边界）与探索图（goal→intent→fact/finding 推进链，五种边构成血缘）靠 `exploration_anchors` 缝合 |
+| **三层审批闸门** | `deny`（明令禁止，不调模型直接拒）/ `judge`（命中走模型裁决）/ `ask`（平台能力边界变更转人工审批）；规则级 timeout 真生效，裁判输入刻意收窄防注入 |
+| **漏洞去重合并** | 多键去重（cve/root/endpoint/param 强键 + asset_class/name 弱键），`merge_count` 计数、来源进 `finding_updates` 时间线、证据并集保留；跨任务默认不重复打扰（可关） |
+| **写回守卫** | `record_fact`/`report_finding` 锚定非本任务自有范围资产时直接拒绝（own/source/foreign 三分类） |
+| **成本闸** | 单意图共享成本预算，超限即停；LLM 单次调用超时保护 + 可配置重试 |
+
+---
+
+## 漏洞库驱动挖洞（v0.3.58）
+
+白泽内置**双层漏洞情报架构**，让 agent 从"凭记忆挖"升级为"**按漏洞库挖**"——先查库，再打洞，每一条 CVE 都有离线快照兜底、实时库兜新。
+
+### 双层数据
+
+| 层 | 载体 | 说明 |
+|---|---|---|
+| **离线内嵌（兜底）** | `vulndb/data/kev.json`（Go embed，1.1MB） | **1814 条 CISA KEV 真实在野 CVE** 快照，无需联网、不可被 DB 覆盖 |
+| **实时同步（兜新）** | `vuln_intel` 表，`POST /api/vuln-intel/sync` | 拉取 NVD + CISA KEV + GitHub GHSA 写入 PG；`days` 窗口、`source=all/offline/live` |
+
+### Agent 工具
+
+| 工具 | 说明 |
+|---|---|
+| `vuln_lookup` | 合并离线 KEV 与实时 DB 检索（**fail-open**：离线可用即不阻塞），参数 `layer=all/offline/live` |
+| `knowledge_lookup` | 知识库检索（CWE / WSTG / 渗透方法论） |
+
+> 两个工具经 `BuiltinToolSeeds()` 播种并绑定 planner / worker / mainagent / pentest，旧库重启自动补齐。提示词尾块"漏洞库驱动挖洞"为**代码拥有**（DB 编辑删不掉），仅 pentest 角色获取。`bench/solver.py` 支持 `SOLVER_VULN_LIBRARY`（默认 1）注入指令，dry-run 显示「漏洞库: 注入」。
+
+### 闭环
+
+```
+agent 拿意图 → vuln_lookup 查 XXE / CVE → 命中库 → 构造 payload → 靶机验证 → report_finding 带证据
+```
+
+手册见 [`docs/漏洞库驱动挖洞.md`](docs/漏洞库驱动挖洞.md)。
+
+---
+
+## 界面速览
+
+| 页面 | 路径 | 用途 |
+|---|---|---|
+| 仪表盘 | `/` | 任务 / 发现 / Token 消耗 / 活动流一屏总览 |
+| 任务列表 / 详情 | `/tasks` | 新建任务、查看推进、对话纠偏、意图暂停取消、人工审批 |
+| 资产 | `/assets` | 资产图（root_domain/subdomain/ip/service/app/endpoint 六类），含公司归属 + 授权边界 |
+| 发现 | `/findings` | 跨任务漏洞汇总，按严重度统计；手动复测发起 |
+| 渗透报告 | `/report` | 按任务生成 HTML / Markdown 交付报告 |
+| 数据洞察 | `/insights` | 任务 / 发现 / Token 时间趋势 |
+| 任务对比 | `/compare` | 基线 vs 复测，修复 / 新增 / 复现 |
+| 子代理 | `/subagents` | `delegate_task` 拆分 / 调度 / 汇总台账 |
+| 群聊 | `/rooms` | 多 Bot 共享房间，串行发言与 @ 提及 |
+| 记忆库 | `/memory` | Agent 共享长期记忆，全局 / 企业 / 任务三级沉淀 |
+| 命令拦截 | `/intercept` | 工具执行前拦截规则（`rm -rf`/`mkfs`/`dd` 等禁用） |
+| 系统配置 | `/system/settings` | LLM 通道、领域工具开关、版本与更新、MCP、Basic Auth |
 
 | Tasks | Findings |
 | :---: | :---: |
 | ![Tasks](screenshots/tasks.png) | ![Findings](screenshots/findings.png) |
 
-| Task execution: sessions and tool calls | Exploration graph |
+| Asset coverage | Traffic recording |
 | :---: | :---: |
-| ![Execution](screenshots/sessions.png) | ![Exploration graph](screenshots/graph.png) |
-
-| Asset coverage graph | Traffic recording |
-| :---: | :---: |
-| ![Asset coverage graph](screenshots/assets_test.png) | ![Traffic](screenshots/traffic.png) |
-
-| Human-in-the-loop chat | Interception approvals |
-| :---: | :---: |
-| ![Chat](screenshots/chat.png) | ![Interception](screenshots/intercept.png) |
-
-<details>
-<summary>More screenshots (assets, agents, LLM, logs)</summary>
-
-| Assets | Agent management |
-| :---: | :---: |
-| ![Assets](screenshots/assets.png) | ![Agent](screenshots/agents.png) |
-
-| LLM configuration | Backend logs |
-| :---: | :---: |
-| ![LLM](screenshots/llm.png) | ![Logs](screenshots/logs.png) |
-
-</details>
+| ![Asset coverage](screenshots/assets_test.png) | ![Traffic](screenshots/traffic.png) |
 
 ---
 
-## How it works
+## 配置详解
 
-### Dual-graph architecture: exploration graph + asset graph
+### config.json
 
-ARTEX separates *what the goals are* from *how far testing has progressed* into two independent
-graphs linked by anchors:
+优先级：**环境变量 > 配置文件**。配置文件仅含 `database` 与 `skill_dir`；LLM 等其余配置走环境变量或应用内设置。
 
-- **Asset graph (shared across tasks).** One source of truth for `root_domain / subdomain / ip /
-  service / app / endpoint`, owned by companies. Parent-child relationships and deduplication keys
-  are computed by the program; agents only submit raw observations.
-- **Exploration graph (per task).** The task's reasoning and progress: `goal / intent / fact /
-  finding / hint` nodes connected by `spawns / derived_from / yields / proves` edges into a lineage
-  chain.
-- **Anchors link them.** `exploration_anchors(node_id, asset_id)` ties intents, facts and findings
-  to concrete assets: which assets a direction touched, and which intents tested a given asset.
-  This also powers **asset test coverage** and the coverage graph.
-
-```mermaid
-flowchart LR
-  subgraph EG["Exploration graph (per-task · advance chain)"]
-    direction TB
-    G["goal"]
-    I1["intent A"]
-    F1["fact"]
-    I2["intent B"]
-    FD["finding (vulnerability)"]
-    G -->|spawns| I1
-    I1 -->|yields| F1
-    F1 -->|derived_from| I2
-    I2 -->|proves| FD
-  end
-  subgraph AG["Asset graph (globally shared · source of truth)"]
-    direction TB
-    RD["root_domain"]
-    SD["subdomain"]
-    SV["service"]
-    EP["endpoint"]
-    RD --> SD --> SV --> EP
-  end
-  I1 -. anchor .-> SD
-  F1 -. anchor .-> SV
-  I2 -. anchor .-> EP
-  FD -. anchor .-> EP
-```
-
-The **planner** reads the exploration graph, judges goals, and dispatches intents only when there
-is an uncovered direction; a **worker** claims one intent, executes it, writes assets/facts/findings
-back into both graphs, then stops.
-
-### The engine loop
-
-The engine is event-driven: any graph change wakes the planner, workers claim and execute intents,
-write-back triggers the next round, until `prove_goal` closes the task.
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant EV as graph-change debounce
-  participant P as planner
-  participant FR as frontier intent queue
-  participant W as worker
-  participant PX as recording proxy
-  participant DB as dual graphs + activity
-
-  EV-->>P: wake up
-  P->>DB: read situation (graph_overview prefetch + coverage/scope)
-  P->>FR: dispatch 0..N intents (with asset_ids)
-  Note over P,FR: most wake-ups dispatch 0 (no new direction means done)
-  W->>FR: claimNext claims one intent
-  W->>DB: fetch the raw assets of the intent's asset_ids
-  W->>PX: real tool execution (Kali / Bash / HTTP)
-  PX-->>W: response (fully traced + CA verified)
-  W->>DB: write back fact / asset / finding + per-step activity
-  DB-->>EV: graph change
-  EV-->>P: wake again (closed loop)
-```
-
-### Durable attack chains, shared worker memory
-
-Real attack chains are multi-step and ordered (find an injection → get credentials → move
-laterally). The planner keeps a **todolist retained per task across wake-ups**: it records the
-chain once, then dispatches the next step only when its prerequisites are satisfied by facts.
-
-Workers can also **search each other's execution traces** (`search_all_worker_traces`,
-`list_worker_traces`, `get_worker_trace`). Observations that never became formal facts (an error
-message, a response snippet, a hidden parameter) are still reusable by the next worker, while each
-worker remains confined to the intent it claimed.
-
----
-
-## Features
-
-### Evidence, not chat logs
-
-- **Recording MITM proxy** (`:8788`) with a generated CA: every Bash/HTTP tool call is traced, and
-  request/response evidence can be bound to a finding.
-- **Browser extension** (`extension/`) for authenticated targets: log in once (captcha, email OTP,
-  2FA included), capture the session, and the requests/responses land in the same traffic store.
-
-  <details>
-  <summary>Using the traffic capture extension</summary>
-
-  - Load the unpacked extension from `extension/` (Chrome/Edge: Developer Mode → Load unpacked);
-  - In the popup, set your ARTEX URL and token, then press **Start capture** on the tab you are
-    browsing;
-  - Use the site normally; text requests/responses are batched to `POST /api/traffic/ingest`
-    (authenticated). Binary bodies (images, fonts) are skipped, bodies are truncated at 256 KiB,
-    batches are capped at 50 entries;
-  - Press **Stop** when done. Everything stays in your local traffic store.
-
-  </details>
-- **Opt-in shared browser with live view and take-over** (Function → Browser): disabled by default
-  (each agent run launches its own private headless browser). Opt in with `-shared-browser` or
-  `ARTEX_SHARED_BROWSER=true` to view the browser live and intervene on CAPTCHAs, email/SMS codes, 2FA,
-  or logins. No anti-bot stealth flags (`AutomationControlled` or `HeadlessChrome` user-agent rewriting)
-  are applied: when a human verification challenge appears, acting tools are refused and the agent hands
-  off via `ask_operator`; press **Take over**, complete it in the view, and **Hand back** so the agent
-  continues in the same tab (an idle operator lock or `ask_operator` hold expires automatically after
-  `-shared-browser-lock-timeout` / `ARTEX_SHARED_BROWSER_LOCK_TIMEOUT`, default `15m`). Profiles are
-  isolated per task or chat session under `<data>/browser-profiles/<scope>`, CDP is isolated over
-  `--remote-debugging-pipe` (Unix) behind a per-run token-authenticated server proxy so agent `Bash`
-  cannot drive Chromium directly, and traffic capture trusts only ARTEX's recording CA SPKI pin rather
-  than disabling certificate verification. Residual risk: because Playwright MCP runs under the same
-  executor UID as agent `Bash`, the per-run token in Playwright MCP's `--cdp-endpoint` argv is readable
-  by same-UID agent processes while the run is active; the token is revoked immediately when the run
-  ends, Chromium binds no TCP port on Unix, and the server CDP proxy enforces the operator hold and
-  active lease on every HTTP request and WebSocket message so operator take-over cannot be bypassed.
-  Known limitation: on Linux the shared browser, like Playwright MCP and `playwright-cli`, runs
-  Chromium with `--no-sandbox`. The image has no setuid sandbox helper (setuid bits are stripped and
-  the panel runs with `no-new-privileges`), and Docker's default seccomp profile gives the executor no
-  user namespaces. A renderer exploit is therefore contained only by the container and the executor
-  uid, which can read every task's transcripts and workspaces: open only pages you are prepared to
-  expose to that, and keep the image current with Chromium security releases.
-- **Verified findings**: findings carry a POE level, a verification status and a note; a finding is
-  `verified` only when a bound proof/response and verbatim evidence quotes support it. Gzip/deflate
-  bodies are decoded before the quote check. The findings table supports bulk status updates, and
-  the report and export show each finding's proof strength next to its status.
-- **Traffic replay**: open a captured exchange and replay the recorded request (method, URL,
-  headers and stored body) from the traffic detail; replay stays disabled while only the body
-  preview is loaded.
-- **Vulnerability retest loop**: a dedicated `retester` agent re-runs a finding with optional fixed
-  version/conditions, records `Still reproducible / Fixed / Cannot confirm`, and can move the
-  finding to `Fixed` automatically. Original evidence and reports are preserved.
-- **Reports and exports**: findings, evidence and task archives, with traffic snapshots kept
-  encrypted at rest.
-
-### Control without slowing down
-
-- **Interception gate**: every tool call can require human approval, with rules by `string`,
-  `regex` or **argv prefix**. An argv rule is a JSON array of 1 to 8 tokens (Bash only, for
-  example `["git","push"]`); it matches only a single simple command whose parsed prefix equals
-  the pattern exactly. Pipes, lists, redirections, prefix assignments, subshells, background jobs,
-  wrapper programs and command/parameter substitutions do not match; flags are ignored by
-  construction (`["git","push"]` covers `git push --force`, but `git -C /repo push` matches
-  nothing). Each approval records who decided: `human`, `rule`, `model` or `system`.
-- **Scope and target gate**: scope rows define the coverage denominator; assets outside the
-  declared scope are not explored. The target gate (on by default for a task with a linked company
-  or asset rules, off otherwise; set at creation or from the task overview) can refuse declared
-  targets that were not approved. It governs the targets a tool call declares, not a sandboxed
-  worker's sockets, which the sandbox egress list decides. Each flip is recorded in the task's
-  activity history with the operator, the client address, and the previous and new setting.
-- **Budgets**: `ARTEX_TASK_BUDGET_TOKENS` / `ARTEX_TASK_BUDGET_TURNS` cap a whole task (planner and
-  workers); `ARTEX_INTENT_BUDGET_TOKENS` / `ARTEX_INTENT_BUDGET_TURNS` cap one worker run. Near the
-  limit the task enters a forced wrap-up; a worker is not started when the remaining budget cannot
-  cover it. A normal planner round is only started when the remaining budget covers the planner
-  estimate and the next worker; past the task budget plus the reserve the final goal judgment is
-  skipped, so an over-budget task cannot spend more. Spend already in `llm_usage` is restored
-  after a restart. A task that is already inside
-  the wrap-up reserve only has that reserve left, so the revived run wraps up instead of starting
-  another worker. The per-worker cost estimate starts again from the defaults (50,000 tokens and
-  10 turns) until a worker finishes in this process.
-- **Noise governor**: `ARTEX_NOISE_PROFILE=quiet|balanced|aggressive` paces requests ARTEX sends to
-  targets (per-host rate, burst, in-flight limit, jitter, backoff on 429/503, short GET caching).
-  With a profile set, agents also receive low-and-slow flags for the installed scanners.
-- **Untrusted-output boundary (on by default)**: tool results are framed between nonce-tagged
-  markers so the model treats them as data, not instructions. Disable with
-  `ARTEX_UNTRUSTED_BOUNDARY=0`.
-
-### Assets and coverage
-
-- **Coverage ledger and force-directed coverage graph**: in-scope assets are highlighted as tested
-  or untested, with linked intents, facts and findings per node.
-- **Company-scoped asset graph**: shared across tasks, deduplicated by the program, with
-  domain → subdomain → service → endpoint containment.
-- **ScopeSentry sync**: pull asset data from a
-  [ScopeSentry](https://github.com/Autumn-27/ScopeSentry) instance by project or task, merged by
-  company scope into the asset graph for agents to explore.
-
-  <details>
-  <summary>Syncing from ScopeSentry</summary>
-
-  - On the **Asset Sync** page, enter the ScopeSentry address and API key;
-  - Choose the targets and asset types by **project** or **task** (domains / subdomains / IPs /
-    ports / sites / endpoints…);
-  - Import: rows are merged by company asset scope and become part of the asset graph.
-
-  </details>
-- **Task categories, templates, relations and archives** for repeatable engagements.
-
-### Platform
-
-- **LLM profiles with failover**: Anthropic, OpenAI, OpenAI-compatible relays and keyless Ollama;
-  multiple profiles per task with automatic failover.
-- **Token accounting**: per-task and per-session usage, cache reads/writes, and an LLM record view
-  for every call.
-- **MCP servers, skills, memory and a workspace**: extend the agent with remote tools and reusable
-  prompt/playbook material.
-- **Optional Ghidra static analysis**: a self-hosted sidecar gives the agent `ghidra_*` tools to
-  decompile functions, extract strings and rank attack surface in native binaries; see
-  [`docs/ghidra.md`](docs/ghidra.md).
-- **Web search**: the agent's search tool uses Brave, Tavily or the opt-in Keenable backend,
-  configured in **System → Settings** with the key encrypted at rest; search can also egress
-  through its own proxy.
-- **Single binary**: the Next.js UI is embedded with `go:embed`; PostgreSQL is the only external
-  dependency.
-
----
-
-## Installation
-
-> Requires **PostgreSQL**; exploration requires an **LLM** (`ANTHROPIC_API_KEY` or
-> `OPENAI_API_KEY`, also configurable in the UI).
-
-### Option 1: one-click install script (recommended)
-
-```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
-./install.sh
-```
-
-The script detects or installs Docker, then offers **① all-Docker** (writes `.env`, runs
-`docker compose up -d --build`) or **② local build and run** (generates `config.json`, builds the
-embedded binary, starts it).
-
-Open **http://localhost:8787**; `/setup` asks for the one-time setup token printed at startup
-(`docker compose logs artex | grep "Setup token"`).
-
-The UI listens on `127.0.0.1` by default. To reach it from another machine (or from Windows when
-ARTEX runs inside WSL), set `ARTEX_BIND_ADDR=0.0.0.0` in `.env` (the setup token still protects the
-first-run claim), or keep loopback and use a reverse proxy or SSH tunnel.
-
-### Option 2: Docker (Compose checkout build or prebuilt GHCR image)
-
-Build from a checkout with Docker Compose:
-
-```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD, optionally ANTHROPIC_API_KEY
-docker compose up -d --build
-# → http://localhost:8787
-```
-
-The checkout build needs the Docker **buildx** plugin (BuildKit). Docker Desktop and
-get.docker.com include it; distro packages and Homebrew's docker CLI (Colima) may not. If
-`docker buildx version` fails, install `docker-buildx-plugin` or `docker-buildx`, or on macOS
-`brew install docker-buildx`. Without it the build stops at the first stage with
-`failed to parse platform`.
-
-The release workflow publishes a multi-arch image (`linux/amd64`, `linux/arm64`) to GitHub
-Container Registry on each `v*` tag, with tags `:latest`, `:v<version>`, and `:<version>`.
-v0.7.0 predates that step, so there is no `artex` package yet: until the next tagged release,
-use the checkout build above, and `docker-compose.ghcr.yml` and the `docker pull` below will
-fail with `denied`. GHCR packages start private; after the first publish the package visibility
-must be set to Public, and the release workflow verifies that the image pulls anonymously and
-fails the job otherwise.
-
-Once the image is published, the standalone container requires an existing PostgreSQL database
-reachable from the container.
-Set the `ARTEX_PG_*` variables below. The example uses Docker Desktop's
-`host.docker.internal` to reach PostgreSQL on the host. On native Linux Docker Engine, add
-`--add-host=host.docker.internal:host-gateway` to `docker run` for a host database, or use
-the reachable hostname of your database server.
-
-```bash
-docker pull ghcr.io/baarai/artex:latest
-
-mkdir -p data keys
-docker run -d --name artex \
-  --security-opt no-new-privileges:true \
-  -p 127.0.0.1:8787:8787 \
-  -p 127.0.0.1:8788:8788 \
-  -e ARTEX_PG_HOST=host.docker.internal \
-  -e ARTEX_PG_PORT=5432 \
-  -e ARTEX_PG_USER=artex \
-  -e ARTEX_PG_PASSWORD='yourpass' \
-  -e ARTEX_PG_DBNAME=artex \
-  -e ARTEX_PG_SSLMODE=disable \
-  -e ARTEX_JWT_KEY_DIR=/app/keys \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/keys:/app/keys" \
-  ghcr.io/baarai/artex:latest
-# → http://localhost:8787  (docker logs artex | grep "Setup token")
-```
-
-In `docker-compose.yml` and `docker-compose.ghcr.yml`, `POSTGRES_PASSWORD` is passed to ARTEX as
-its own variable. The server percent-encodes it into the connection URL, so a password may contain
-`/`, `?`, `%`, `@`, `:` or spaces. In `.env`, quote a value that contains `#`, and write `$$` for a
-literal `$`. The `ARTEX_PG_*` variables take the password raw; quote it in a shell.
-
-The image includes a scanner toolchain (`nmap`, `nuclei`, `httpx`, `katana`, `ffuf`, `dalfox`,
-`sqlmap`, `ripgrep`, `curl`, `npm`, …) and built-in `/app/skills`. The GHCR Compose file below
-persists `./keys` and `./data`; it does not mount a host `skills/` directory, so the image's
-built-in skills are used.
-
-#### Compose stack from the prebuilt image
-
-`docker-compose.ghcr.yml` runs the same ARTEX + PostgreSQL stack from the released image, with no
-checkout build. The image is not published yet: v0.7.0 predates the GHCR publish step, so use the
-checkout build above until the next tagged release. Once the first image is published, download
-the file and `.env.example` once:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/BaaRai/ARTEX/main/docker-compose.ghcr.yml
-curl -fsSLO https://raw.githubusercontent.com/BaaRai/ARTEX/main/.env.example
-cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (openssl rand -hex 32)
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-# --profile build-only also pulls artex-worker and artex-egress-proxy. The runner
-# starts them per task; without them the stack looks healthy but the first task fails.
-docker compose -f docker-compose.ghcr.yml up -d
-# → http://localhost:8787  (docker compose -f docker-compose.ghcr.yml logs artex | grep "Setup token")
-```
-
-Update the stack without a git checkout:
-
-```bash
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-Pin a version with `ARTEX_IMAGE_TAG=v0.7.1` in `.env` (or `0.7.1`); unset uses `latest`. To use
-custom skills, copy them into a host directory and add `- ./skills:/app/skills` to the `artex`
-volumes, which overrides the built-in `/app/skills`.
-
-#### Docker Desktop on Windows and macOS
-
-Docker Desktop runs containers inside a Linux VM and serves the project's `./data`, `./keys` and
-`./skills` host directories into the container as bind mounts the server cannot lock down. The
-agent-isolation self-test (the fail-closed privilege drop) then refuses to start, so the `artex`
-container crash-loops at startup with `self-test failed ... Bash can create files in /app/data`. At
-startup the server runs as root and `chown`/`chmod`s those paths so the uid-10001 agent executor
-cannot write to them; on Docker Desktop it cannot: Windows/WSL forces the bind mount world-writable
-(`0777`) and ignores `chown`/`chmod`, while macOS serves it as a `fakeowner` filesystem that reports
-`root:root 0755` inside the container but does not enforce it, so uid 10001 can still create files.
-(That is also why the `chmod -R go-w` workaround helps on WSL but does nothing on a Mac.)
-
-Layer `docker-compose.desktop.yml` over the base file to swap those three host bind mounts for
-Docker-managed named volumes, which live inside the VM's own filesystem where the server's
-permission hardening takes effect, so isolation stays **enabled** (no `-dev-insecure-no-isolation`):
-
-If you are migrating an **existing bind-mount deployment** whose Postgres database already holds
-encrypted secrets, seed the named `keys` and `data` volumes **before the first `up`** (or set
-`ARTEX_SECRET_KEY`), otherwise ARTEX will refuse to start against a database with sealed secrets and
-an empty `keys` volume:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml create artex
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./keys/. artex:/app/keys
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./data/. artex:/app/data
-```
-
-Then start the stack:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build
-# or, from the prebuilt image (use -f docker-compose.ghcr.yml in the migration commands above too):
-docker compose -f docker-compose.ghcr.yml -f docker-compose.desktop.yml up -d
-```
-
-Keep the same `-f` pair for every later `docker compose` command (`logs`, `up -d artex`, `down`,
-`cp`): `-f docker-compose.yml -f docker-compose.desktop.yml` for local builds, or
-`-f docker-compose.ghcr.yml -f docker-compose.desktop.yml` when running the prebuilt GHCR image. The
-named volumes persist across rebuilds, but `data` and `keys` are no longer directly browsable at the
-project path — inspect or back them up with
-`docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data` (and
-the same for `/app/keys`, substituting `-f docker-compose.ghcr.yml` for GHCR). `/app/skills` is seeded
-from the image's baked skills the first time the volume is created; with a local checkout you can
-refresh it with
-`docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./skills/. artex:/app/skills`,
-while GHCR-only installs without a checkout can either stop the stack (`down`) and remove the
-`skills` volume so the next start re-seeds built-in skills from the new image, or bind-mount a host
-directory of custom skills. **Native-Linux installs on a Linux filesystem do not need this overlay**
-— there host bind mounts enforce POSIX ownership and modes, so the default `docker-compose.yml`
-already passes the self-test and keeps `./data`, `./keys` and `./skills` on the host. (Note: Docker
-Engine inside WSL2 with the repository under `/mnt/c` hits the same `0777` bind-mount limitation as
-Docker Desktop — either use this overlay or move the repository onto WSL2's native Linux ext4
-filesystem.)
-
-For remote MCP you can choose `http` (Streamable HTTP) or `sse` (legacy SSE) in system settings.
-Legacy SSE servers usually establish the event stream with `GET /sse` and receive JSON-RPC over
-`/message?sessionId=...`; configure the URL as `/sse` and send `Authorization: Bearer <token>`.
-
-### Optional: Ghidra static binary analysis
-
-An optional sidecar adds Ghidra's `analyzeHeadless` behind the built-in `ghidra_*` tools and the
-`ghidra` skill: upload a binary from the run directory, poll the analysis, then decompile functions,
-list strings and rank the attack surface. Binaries are analyzed, never executed.
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.ghidra.yml up -d
-```
-
-The opt-in overlay starts the digest-pinned `ghidra-headless-rest` image on an isolated
-`internal: true` Compose network (no host port, no outbound egress, `read_only`, `cap_drop: ALL`,
-`no-new-privileges`, `pids_limit`/`mem_limit`/`cpus`) and attaches `artex` to both `default` and
-`ghidra-internal` (`ARTEX_GHIDRA_URL=http://ghidra:9090`). Without the overlay nothing changes and
-the tools report that the service is not configured. See [`docs/ghidra.md`](docs/ghidra.md) for the
-trust boundary, tool list, resource use and troubleshooting.
-
-### Option 3: prebuilt binaries (Releases)
-
-Download the zip for your platform from [Releases](https://github.com/BaaRai/ARTEX/releases). It
-contains `artex`, `start.sh` (`start.bat` on Windows), `skills/` and `config.example.json`:
-
-```bash
-cp config.example.json config.json   # fill in the database connection
-./start.sh                           # → http://localhost:8787
-```
-
-Start with `start.sh` / `start.bat`, not `./artex`: it is a daemon script that restarts the process
-after a backoff. To keep it in the background: `nohup ./start.sh >artex.log 2>&1 &`.
-
-#### Verifying a release
-
-Each release attaches `SHA256SUMS` and a CycloneDX SBOM, `artex-<tag>.cdx.json` (Go modules in the
-linux/amd64 binary, the frontend `package-lock.json`, `go.mod`/`go.sum`), next to the zips. The zips
-also carry a GitHub build provenance attestation. Releases published before this was added have
-neither.
-
-```bash
-sha256sum -c SHA256SUMS                           # add --ignore-missing if you downloaded only some zips
-gh attestation verify <zip> --repo BaaRai/ARTEX   # built by this repository's release workflow
-```
-
-### Option 4: build the single binary from source
-
-Requires Node.js >= 20.9 (Node 22 LTS recommended; the frontend uses Next.js 16) and Go. `./build.sh` checks the Node version up front.
-
-```bash
-cd web && npm ci && npm run build:static && cd ..
-cp -r web/out server/webui/dist
-CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
-./start.sh
-```
-
-Only `-tags embedui` embeds the frontend into the binary.
-
-### Option 5: cross-platform release archives
-
-`build.sh` builds and embeds the frontend, strips debug info, and writes zips for Linux
-amd64/arm64, macOS amd64/arm64 and Windows amd64 by default:
-
-```bash
-./build.sh --release
-# output: dist/artex-<version>-*.zip
-
-ARTEX_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
-./build.sh --target linux/amd64 --upx
-```
-
-UPX is disabled by default: self-extracting binaries may be incompatible with some kernels,
-virtualization environments or security policies. Pass `--upx` only after confirming the target
-runtime supports it.
-
----
-
-## Configuration
-
-**Database** (`config.json`, `ARTEX_PG_DSN`, or `ARTEX_PG_*` environment variables — see [External PostgreSQL](#external-postgresql)):
-
-```json
+```jsonc
 {
   "database": {
     "host": "127.0.0.1", "port": 5432,
-    "user": "artex", "password": "yourpass",
-    "dbname": "artex", "sslmode": "disable"
-  }
+    "user": "artex", "password": "", "dbname": "artex", "sslmode": "disable"
+  },
+  // 或完整 DSN（dsn 非空时忽略分字段）：
+  // "database": { "dsn": "postgres://user:pass@host:5432/artex?sslmode=require" },
+  "skill_dir": "/opt/baize/skills"
 }
 ```
 
-**LLM**: `export ANTHROPIC_API_KEY=sk-...` (or `OPENAI_API_KEY`), or configure it in the UI's
-"LLM Configuration" page, which can also add a local Ollama server as a keyless provider (format
-"Ollama", default base URL `http://127.0.0.1:11434/v1`). Optional:
-`ARTEX_LLM_PROVIDER` (`anthropic | openai | openai-responses | ollama | bedrock-gateway`), `ARTEX_LLM_MODEL`,
-`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`. The model list and the connection test only reach public addresses; to test a local server, add its exact `host:port` to `ARTEX_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example `host.docker.internal:11434`).
+| 项 | 优先级 |
+|---|---|
+| PostgreSQL 连接 | 环境变量 `ARTEX_PG_DSN` > 配置文件 `database` |
+| Skill 根目录 | 环境变量 `ARTEX_SKILL_DIR` > 配置文件 `skill_dir` > 默认（可执行文件同级 `skills/`） |
+| 配置文件路径 | 环境变量 `ARTEX_CONFIG` > 默认 `config.json` |
 
-**Base URL gotcha**: for the Anthropic format, enter the host **without** `/v1` (for example
-`https://api.anthropic.com`); ARTEX appends `/v1/messages`. OpenAI-format providers append
-`/chat/completions` (or `/responses` for `openai-responses`), so their base **does** end in `/v1`
-(for example `https://api.openai.com/v1`).
+### LLM 配置（多通道 + 角色路由）
 
-**OpenAI-compatible gateways**: any provider that serves an OpenAI-style
-`/v1/chat/completions` endpoint works through the **OpenAI** format — no dedicated format
-needed. Create a profile with format **OpenAI**, set **Base URL** to the gateway's `/v1`
-root, paste the key, then click the **↻** button next to *Model* to load the provider's
-catalog (`GET /v1/models`) and pick a model; models the provider adds later appear on the
-next refresh. For example, [NotHoly](https://notholy.com) (offensive-security models) uses
-base URL `https://api.notholy.com/v1` with an API key from its console.
-Likewise, [Morse](https://trymorse.ai/inference) (private, uncensored open-weight models) uses
-base URL `https://inference.trymorse.ai/v1` with an API key from `https://console.trymorse.ai`.
+「系统配置 → LLM」配 Anthropic / OpenAI / DeepSeek 等 OpenAI 兼容端点（`base_url` + `key` + `model`）。**≥2 通道 + 开启轮询 = 实战推荐**（熔断 + 故障转移 + 用量归因，免费限流通道也能跑完任务）。
 
-**Bedrock gateway**: select **Bedrock gateway** in System → LLM for a gateway that
-exposes the Bedrock `InvokeModel` and `InvokeModelWithResponseStream` paths and accepts
-bearer-token authentication. Enter the gateway's base URL (for example,
-`https://gateway.example.com/bedrock`), the full Bedrock model ID, and the token
-in **Bearer token**. If required, enter static headers as one `Name: Value` per line
-in **Custom gateway headers**. ARTEX adds `/model/{model}/invoke` (or
-`/invoke-with-response-stream`), sends `anthropic_version: bedrock-2023-05-31`,
-and decodes Bedrock's binary event stream. InvokeModel may return either an
-Anthropic message or an OpenAI chat completion (`choices[].message.content`,
-with reasoning in `message.reasoning`); ARTEX adapts the chat completion into
-the same message shape, including when it arrives as `chat.completion.chunk`
-frames. If the gateway rejects the Anthropic request body with HTTP 400, ARTEX
-retries once with an OpenAI chat-completion body and keeps that format for later
-requests. Enter the model ID manually; this
-gateway format does not have a model-list operation. The token and custom header
-values are encrypted in the database and are write-only in the UI. Editing the
-gateway URL requires re-entering the token, so saved credentials cannot be sent
-to a different host by changing the URL. This format is for bearer-authenticated
-gateways; direct AWS Bedrock with SigV4 credentials is not supported.
+**角色路由**（`internal/llmrole`）：把 LLM 流量按用途分成 `chat` / `task` / `agent` 三角色，解析分层且 **fail-open**。建议分工：planner 强推理 / worker 中推理 / judge 便宜档。
 
-For environment-based setup, set `ARTEX_LLM_PROVIDER=bedrock-gateway`,
-`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_MODEL`, and `ARTEX_LLM_API_KEY`. Optional
-`ARTEX_LLM_CUSTOM_HEADERS` uses the same newline-separated `Name: Value` format.
+- API：`GET/PUT /api/llm/roles`；Profile：`POST /api/llm/profiles`；
+- 环境变量（无库部署直接生效）：`ARTEX_LLM_ROLE_{CHAT,TASK,AGENT}_PROFILE_ID`；
+- 解析优先序：`pin（会话显式选择）→ agent 绑定 → 角色绑定 → 全局 active`。
 
-**Task archive storage**: local disk by default. Set `ARTEX_ARCHIVE_STORAGE=s3` to
-store cold task packages in an S3-compatible bucket and release their local
-package space after verification. Existing local archives remain usable. See
-[Task archive storage](docs/task-archive-storage.md) for configuration, permissions,
-integrity checks, temporary disk requirements and recovery.
+### 沙箱与围栏
 
-**Concurrency**: work agents per task, in "System Settings" (default 3).
+| 机制 | 载体 | 说明 |
+|---|---|---|
+| 出网白名单 | settings `egress_allowlist` | webfetch 抓取前对 URL host 校验；**空白名单 = 关闭**，非空才限制 |
+| landlock | env `BAZE_SANDBOX_LANDLOCK` | `auto`/`strict`/`off`；self-reexec `__sandbox__` 注入 |
+| 降 uid | env `BAZE_SANDBOX_UID` / `BAZE_SANDBOX_GID` | 子进程 exec 前不可逆降权；未设=不降权 |
+| 可写目录 | env `BAZE_SANDBOX_DIRS` | 沙箱可写目录（含 PoC 目录） |
+| scope 冻结 | DB `add_task_scope` | 刻意扩 scope 接入资产闸门，与 `insert_assets` 同一套 block/allow 规则 |
+| 成本预算闸 | settings | 单意图共享成本预算，超限即停 |
 
-**Untrusted-output boundary (on by default)**: tool results for the worker, planner, chat and main
-agent are framed between nonce-tagged markers so the model treats them as data, not instructions.
-Unset or empty, the boundary is on; set `ARTEX_UNTRUSTED_BOUNDARY=0` (or `false` / `off` / `no`) to
-disable it. Cost: about 154 bytes per tool result plus one system note.
-
-**Noise profile (off by default)**: `ARTEX_NOISE_PROFILE` paces the requests ARTEX sends to targets
-(WebFetch, HTTP custom tools, the enrich probe). Unset or `off` keeps today's behaviour: no limit,
-no cache. `quiet` = 2 req/s per host (burst 4, 1 in flight), `balanced` = 5 req/s (burst 10, 2 in
-flight), `aggressive` = 20 req/s (burst 40, 4 in flight). A profile adds jitter, backs off on
-429/503 (honours `Retry-After`, bounded retries, GET/HEAD/OPTIONS only), deduplicates identical
-in-flight GETs and caches them briefly (60/30/10 s; never POST/PUT/PATCH/DELETE), and logs a
-per-host noise line each minute. `ARTEX_TARGET_USER_AGENT` sets a User-Agent on target requests
-that carry none. With traffic capture on, Bash commands that use the proxy (curl, wget,
-python-requests) are paced too, per host by the same rate and jitter, and counted in the same
-per-host lines. The in-flight caps, retries and cache apply only to ARTEX's own requests. This is
-best effort, not a security boundary. Raw scanners such as nmap are not paced, and neither is a
-command that bypasses the proxy (`--noproxy`, a removed proxy variable). With capture off,
-nothing launched from Bash is paced. The low-and-slow prompt block supplies the rate flags in
-every case.
-The **Target noise** card in System settings sets the profile at runtime (no restart) and shows the
-per-host counters; once saved, that setting takes precedence over `ARTEX_NOISE_PROFILE`.
-
-**DNS enrichment egress (own boundary)**: the async enrichment engine queries DNS directly, not
-through the recording proxy, so a configured HTTP proxy neither carries nor hides those lookups.
-`ARTEX_DNS_RESOLVERS` selects the resolvers: unset uses the deployment's `/etc/resolv.conf`,
-`off` disables DNS enrichment, and a comma-separated list of `IP`, `IP:port` or `host:port`
-entries restricts it to those resolvers. Without a usable resolver, enrichment stays disabled
-instead of falling back to a public resolver.
-
-**Scanner User-Agent (opt-in per task)** adds a stable ARTEX User-Agent to supported
-target requests so defenders can correlate them with an approved assessment. See the
-[configuration and WAF triage guide](docs/scanner-user-agent.md).
-
-**Low-and-slow agent guidance (off by default)**: when a noise profile is set, the planner, worker,
-main agent and chat agents receive a code-owned prompt block with the profile's per-host limits and
-exact rate/delay flags for the installed scanners. It tells them to test one host at a time, back
-off on 429/503 and never raise the rate to meet a deadline.
-
-**Run budgets (off by default)**: `ARTEX_TASK_BUDGET_TOKENS` / `ARTEX_TASK_BUDGET_TURNS` cap a
-task's total spend (planner rounds and workers); `ARTEX_INTENT_BUDGET_TOKENS` /
-`ARTEX_INTENT_BUDGET_TURNS` cap one worker run. Unset or `0` means unlimited. A worker is not
-started when the remaining task budget cannot cover its estimated cost (the average of finished
-workers, else 50,000 tokens and 10 turns). Near the wrap-up reserve (the larger of 5% and 20,000
-tokens, and 2 turns) the task enters a forced wrap-up: the planner writes a summary and final goal
-judgment, and workers may only write back. The task then ends `done` if its goals are met, else
-`timeout`. A normal planner round is only started when the remaining budget covers the planner
-estimate and the next worker's; once spend exceeds the task budget plus the reserve, the final
-planner round is skipped and the task settles without a final goal judgment (`timeout`).
-Practical floor: below 50,000 tokens no worker starts; 50,000-70,000 typically gives one
-worker then wrap-up; pick well above 70,000 for real exploration. Planner, worker, judge, and
-compactor rows in `llm_usage` are counted back into the cap when a ledger is created, including
-after a restart and after a revived run drops its ledger. A restored task already inside the
-wrap-up reserve does not get another worker: only that reserve remains, and the run wraps up.
-Automatic revival from agent tools (`set_goals`, `add_intent`) refuses timed-out, settling and
-budget-exhausted tasks; an operator resume from the console or the chat still works while no run
-budget is exhausted.
-Chat, goal decomposition, and side questions are stored on the same task and are not counted.
-The per-worker average is not restored (usage rows have no run boundary), so the estimate starts
-from the defaults until a worker finishes in this process.
-
-**Common flags**: `./start.sh -addr :8787 -proxy :8788` (`-addr` frontend/API, `-proxy` traffic
-recording proxy).
-
-### External PostgreSQL
-
-ARTEX already supports an external PostgreSQL 16+ instance — the `postgres` service in
-`docker-compose.yml` is only the bundled default. Because the database is startup configuration and
-the system's single source of truth, there is no runtime database switcher in the UI: change the
-environment variables and restart the server to point at another instance.
-
-Configure the connection with either a full connection string or individual parts:
-
-- **`ARTEX_PG_DSN`**: full PostgreSQL connection URL (for example
-  `postgres://artex:pass@db.example.internal:5432/artex?sslmode=require`). When set, it takes
-  precedence over the `ARTEX_PG_*` variables and you are responsible for percent-encoding any
-  URL-special characters in the username or password.
-- **`ARTEX_PG_*` parts** (recommended when passwords contain `/`, `?`, `%`, `@`, `:`, or spaces —
-  ARTEX percent-encodes the user and password and removes `ARTEX_PG_PASSWORD` from the environment
-  at startup):
-  - `ARTEX_PG_HOST` — PostgreSQL host
-  - `ARTEX_PG_PORT` — PostgreSQL port (default `5432`)
-  - `ARTEX_PG_USER` — database user
-  - `ARTEX_PG_PASSWORD` — database password (raw, not URL-encoded)
-  - `ARTEX_PG_DBNAME` — database name
-  - `ARTEX_PG_SSLMODE` — TLS mode (`disable`, `require`, `verify-ca`, `verify-full`)
-
-#### Compose without the bundled `postgres` service
-
-To run ARTEX against an external PostgreSQL server with Docker Compose, remove the `postgres`
-service, the `depends_on` block, and the `pgdata` volume from `docker-compose.yml`, and point
-`artex` at your database:
-
-```yaml
-services:
-  artex:
-    image: ghcr.io/baarai/artex:latest
-    security_opt:
-      - "no-new-privileges:true"
-    environment:
-      # Option A: individual parts (recommended; percent-encodes special characters)
-      ARTEX_PG_HOST: ${ARTEX_PG_HOST:?Set ARTEX_PG_HOST in .env}
-      ARTEX_PG_PORT: ${ARTEX_PG_PORT:-5432}
-      ARTEX_PG_USER: ${ARTEX_PG_USER:-artex}
-      ARTEX_PG_PASSWORD: ${ARTEX_PG_PASSWORD:?Set ARTEX_PG_PASSWORD in .env}
-      ARTEX_PG_DBNAME: ${ARTEX_PG_DBNAME:-artex}
-      ARTEX_PG_SSLMODE: ${ARTEX_PG_SSLMODE:-require}
-      # Option B: full DSN (overrides ARTEX_PG_* when set)
-      # ARTEX_PG_DSN: ${ARTEX_PG_DSN}
-      ARTEX_JWT_KEY_DIR: /app/keys
-    ports:
-      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
-      - "127.0.0.1:8788:8788"
-    volumes:
-      - ./data:/app/data
-      - ./keys:/app/keys
-    restart: unless-stopped
-```
-
-#### Local disk usage (`data/`)
-
-Moving PostgreSQL to an external host does **not** move the runtime `data/` directory off local
-disk. `data/` still stores spilled HTTP/TCP traffic blobs (`data/traffic/_blobs`), LLM
-transcripts, task working files, and local task archives, so heavy workloads can still fill the
-host disk if `data/` is on a small volume. Mount `data/` on a suitably sized volume, and consider
-setting `ARTEX_ARCHIVE_STORAGE=s3` (see [Task archive storage](docs/task-archive-storage.md)) to
-offload cold task archives to object storage.
-
-### Reverse proxy deployment (HTTPS / exposing only 443)
-
-The frontend, API and SSE stream share port 8787 (the binary listens on `127.0.0.1:8787` by
-default; the Docker container publishes on `127.0.0.1`), and the activity stream is same-origin by
-default, so **no `NEXT_PUBLIC_SSE_BASE` is needed**: expose 443 and keep 8787 internal.
-
-SSE keeps a long-lived connection with continuous pushes, so the proxy **must disable buffering**;
-otherwise the browser connects but never receives events.
-
-Redirect plain HTTP first, so a bookmarked `http://` URL never reaches the app unencrypted:
-
-```nginx
-server {
-    listen 80;
-    server_name your.domain.com;
-    return 301 https://$host$request_uri;
-}
-```
-
-Then the TLS server:
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name your.domain.com;
-    # ssl_certificate / ssl_certificate_key ...
-
-    location / {
-        # 512 MiB combined file limit plus 1 MiB of multipart metadata.
-        client_max_body_size 513m;
-        proxy_request_buffering off;
-
-        proxy_pass http://127.0.0.1:8787;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-
-        # SSE essentials: buffering off, long timeouts, HTTP/1.1
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 3600s;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-    }
-}
-```
-
-**Login rate limit behind a proxy**: login allows 10 attempts per minute per client IP. Behind a
-proxy every request comes from the proxy's address, so without further setup all users share one
-budget and an attacker who fails 10 logins blocks everyone, admin included, for up to 15 minutes.
-Keep the `X-Forwarded-For` line and set `ARTEX_TRUSTED_PROXIES` (comma-separated CIDRs, empty by
-default) to the address ARTEX sees the proxy connect from:
-
-- **nginx and ARTEX both on the host** (binary, `./start.sh`): the peer is `127.0.0.1`; start ARTEX
-  with `ARTEX_TRUSTED_PROXIES=127.0.0.1/32`.
-- **nginx on the host, ARTEX in Docker** (`docker-compose.yml`): the connection reaches the
-  container from the Docker bridge gateway (a `172.x` address), not from `127.0.0.1`. Find it with
-  `docker network inspect artex_default --format '{{(index .IPAM.Config 0).Gateway}}'` (the network
-  is `<project directory>_default`), put `ARTEX_TRUSTED_PROXIES=<gateway>/32` in `.env`, then
-  `docker compose up -d`.
-
-For a peer in that list, ARTEX reads `X-Forwarded-For` from the right and takes the first address
-that is not a trusted proxy; from any other peer the header is ignored. Trust only proxies you run:
-a trusted peer can claim any client address.
-
-**Security headers**: every response carries `X-Content-Type-Options: nosniff`, a same-origin
-referrer policy and a `frame-ancestors 'self'` CSP; console documents additionally get a
-`Permissions-Policy` and COOP/CORP. `Strict-Transport-Security` is sent only when the request is
-known to be HTTPS: directly over TLS, or via `X-Forwarded-Proto: https` from a trusted proxy. The
-same list above enables it, so with nginx in front, the 443 server answers with HSTS after you set
-`ARTEX_TRUSTED_PROXIES`.
-
-> Only when SSE needs a different origin from the page (e.g. a dedicated subdomain) should you set
-> `NEXT_PUBLIC_SSE_BASE` **at build time** (it is baked into the static bundle during `next build`;
-> setting it at container runtime has no effect).
+> ⚠️ 当把白泽当**攻击 Agent** 接入 TSecBench 等平台时，出网白名单会拦掉平台/靶场 host。评测态应关闭围栏或放行，详见 `tools/tsecbench/fence_off.sh`（一键全关 + 自检）。
 
 ---
 
-## Operations
+## 内置资产清单
 
-### Troubleshooting an empty tool call
+**技能库**（`skills/`）：`pentest-assistant`（渗透方法学）、`src-vuln-scanner`（源码漏洞扫描）、`api-recon`（API 侦察）、`scopesentry`（资产测绘）、`playwright-cli`（浏览器自动化）、`anthropic-cybersecurity`（818 个结构化子技能，覆盖 29 安全域，映射 MITRE ATT&CK / NIST CSF 2.0 / ATLAS / D3FEND / AI RMF / F3 六大框架）、`agentic-detections`（11 个 agentic 攻击框架检测规则库）、`evidence-chain`（证据链方法论）、`red-team-ops`（红队作战）。
 
-In the task's session transcript, expand the affected tool call and compare **Command** and
-**Output**. The `UNTRUSTED_OUTPUT` markers identify the boundary around tool output. They are
-expected and should stay enabled while troubleshooting.
-
-- **Command shows `{}`.** The recorded tool input is an empty JSON object. For a tool that
-  requires a command, this means its command argument was missing. Check which model and version
-  produced the call.
-- **Command shows `(empty)` or `(failed to load)`.** The transcript has no input detail to display
-  or could not fetch it. If the session record contains a command, include that discrepancy in a
-  report.
-- **Output shows `[]`.** This is the recorded result body. Check the row's success or failure
-  indicator and its input separately before drawing conclusions about what ran.
-
-For a recurring problem, share the ARTEX version or commit, the model and version, and a sanitized
-excerpt of the affected input and result. Remove credentials, target data, and other sensitive
-content before sharing.
-
-### Reviewing a published vulnerability advisory
-
-See [Reviewing a published vulnerability advisory](docs/operator-advisory-review.md) for the
-CVE and GHSA review workflow.
-
-### Backups
-
-`scripts/backup.sh` dumps the Postgres database (and optionally the data directory) with
-timestamped output and rotation:
-
-```bash
-scripts/backup.sh --with-data          # db dump + host data/ archive, keep 14
-scripts/backup.sh --keep 7             # db only, keep 7
-```
-
-> **With `docker-compose.desktop.yml` (named volumes):** `--with-data` archives the host `./data`
-> directory, not the Docker-managed `data` volume. Back up the named volume directly via
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data`
-> (use `-f docker-compose.ghcr.yml -f docker-compose.desktop.yml` for GHCR), or archive it with
-> `docker run --rm -v <project>_data:/from:ro -v "$PWD/backups":/to alpine tar -czf /to/artex-data.tar.gz -C /from .`
-> (where `<project>_data` is the Compose project's `data` volume — inspect volume names with
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml config --volumes` and
-> `docker volume ls`; back up the project's `keys` volume the same way).
-
-With the `postgres` service running and the target database empty, restore the dump:
-
-```bash
-gunzip -c backups/artex-db-<timestamp>.sql.gz | docker compose exec -T postgres \
-  sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-```
-
-Stored secrets (LLM API keys, proxies and gateway custom headers, MCP env, task credentials, notification channel config,
-the chat bot token,
-Brave/Tavily search keys, web search and global proxies, the execution spec of custom tools, the
-capture-proxy rewrite rules) are
-encrypted in the database with the key in `keys/secret.key` (generated at first start, mode 0600,
-next to `jwt.key`). **A database backup without that key cannot restore those secrets**: back up
-`keys/` with the dump, separately. Deployments without a persistent disk set
-`ARTEX_SECRET_KEY` (32 bytes, base64 or hex, e.g. `openssl rand -base64 32`). ARTEX refuses to start
-when the database holds encrypted secrets and no key is available.
-
-Daily cron example (03:20, operator crontab):
-
-```
-20 3 * * * cd /path/to/ARTEX && scripts/backup.sh --with-data >> backups/backup.log 2>&1
-```
-
-### Updating and upgrading
-
-> Upgrading swaps the program and never touches data: the Postgres volume `pgdata`, `./data`
-> (traffic index, task files, transcripts), `./keys` (`jwt.key`, `secret.key`) and `./skills` are
-> preserved. **No manual database step is needed**: on every start ARTEX applies its embedded
-> `schema.sql` baseline, then any pending numbered migration from `db/migrations/`, in order, each
-> in its own transaction. Restarting the new binary is the upgrade. Back up `./data`, `keys/` and
-> the database before upgrading.
-
-> **On the [Docker Desktop overlay](#docker-desktop-on-windows-and-macos) (Windows/macOS)**, `data`,
-> `keys` and `skills` are named volumes rather than host directories. `data` and `keys` carry across
-> upgrades the same way, but the `skills` volume is seeded from the image only when it is first
-> created, so a newer image's updated built-in skills do not reach an existing volume. After
-> upgrading, either refresh it from a local checkout with `docker compose -f docker-compose.yml -f
-> docker-compose.desktop.yml cp ./skills/. artex:/app/skills`, or — for GHCR installs without a
-> checkout — stop the stack first (`docker compose -f docker-compose.ghcr.yml -f
-> docker-compose.desktop.yml down`, or `-f docker-compose.yml` for local builds) before removing the
-> volume (`docker volume rm <project>_skills`, checking the project's volume name via `docker compose ... config --volumes` / `docker volume ls`) so the next start re-seeds built-in skills from the new
-> image (alternatively, bind-mount a host directory of custom skills).
-
-**Update banner (opt-in, off by default)**: start ARTEX with `ARTEX_UPDATE_CHECK=1` to ask the
-public GitHub releases API for the latest tag, at most once per 24 hours (cached in memory; a
-failed check is not retried within that window). When the release is newer, the web UI shows a
-dismissible strip linking to Releases. The request sends only `User-Agent: artex-update-check`.
-Unset, ARTEX makes no update request and shows no banner.
-
-#### Upgrading from a clone made before 2026-10-23
-
-The repository history was rewritten that day to drop a personal email address from the commit
-metadata. A clone made before then cannot fast-forward, and `./update.sh` now stops instead of
-silently rebuilding stale code. Recover once, then upgrade normally:
-
-```bash
-git stash                 # only if you have local changes
-git fetch origin
-git reset --hard origin/main
-git stash pop             # only if you stashed
-```
-
-Your data is unaffected: `./data`, the `pgdata` volume and `./skills` are not part of git history.
-
-#### Option 1: one-click update script
-
-```bash
-cd ARTEX
-./update.sh
-```
-
-The script optionally `git pull`s, then offers **① Docker update** (`docker compose build artex` →
-`docker compose up -d artex`) or **② local build update** (rebuild the frontend static assets, then
-recompile `./artex`; restart the process for it to take effect).
-
-#### Option 2: Docker (Compose or GHCR image)
-
-```bash
-cd ARTEX
-git pull
-docker compose build artex
-docker compose up -d artex
-docker image prune -f            # optional
-```
-
-If running the prebuilt `ghcr.io/baarai/artex` container directly, pull the new tag (`docker pull
-ghcr.io/baarai/artex:latest` or a pinned `:v<version>`) and recreate the container with the same
-`/app/data` and `/app/keys` mounts. If you run the prebuilt Compose stack, the update is:
-
-```bash
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-#### Option 3: prebuilt binaries
-
-Download the new zip, stop the old process, overwrite `artex` and `skills/` (keep `config.json` and
-`data/`), then restart:
-
-```bash
-cp -r <extracted dir>/skills ./ && cp <extracted dir>/artex ./
-./start.sh
-```
-
-#### Option 4: build from source
-
-```bash
-git pull
-cd web && npm ci && npm run build:static && cd ..
-cp -r web/out server/webui/dist
-CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
-# restart ./start.sh
-```
+**领域工具**：`http_request`（原生 HTTP 执行器，自动过 MITM 留痕）· `session_login`（五形态登录 + 任务级 cookie jar）· `record_fact` / `report_finding` / `insert_assets` · `set_goals` / `prove_goal` · `search_all_worker_traces` · `save_memory` / `recall_memories` · `delegate_task` · `record_intelligence` · `add_task_scope` · **`vuln_lookup` / `knowledge_lookup`（漏洞库驱动挖洞）**。
 
 ---
 
-## Development
+## 常见运维
 
 ```bash
-./dev.sh    # backend(:8787) + traffic proxy(:8788) + frontend next dev(:5173) → http://localhost:5173
+curl -s http://127.0.0.1:8787/api/health     # → {"ok":true}
+curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/version   # 需鉴权
 ```
 
-- Backend: `go run ./cmd/artex` (without `-tags embedui`, the frontend is not embedded)
-- Frontend: `cd web && npm run dev` (`/api` is reverse-proxied to the backend, with hot reload)
-- Tests: `go test ./...`
-- Reproduce the fast CI checks locally: `./scripts/verify.sh` (add `--full` for `-race` and the static web build; add `--security` for `govulncheck`)
-- Security scan: install `govulncheck` and run `./scripts/verify.sh --security` (CI runs this on every push and pull request)
-- Mock preview (no backend): `cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
+**升级**只换程序、不动数据（Postgres 数据卷、`./data`、`./skills` 保留）。数据库迁移无需手动执行——每次启动幂等重跑 `schema.sql`。推荐**页面一键更新**（系统配置 → 版本与更新）：下载发布包 → 比对 `SHA256SUMS` → `-h` 冒烟测试 → 暂存 `baize.new` → `start.sh` 重拉换装。
+
+**真机验证（Linux）**：`tools/verify-landlock/verify-landlock.sh`（内核 ≥5.13 landlock 检查）；`tools/tsecbench/fence_off.sh`（围栏一键全关 + 自检回读）；`tools/tsecbench/tsec_probe.py`（TSecBench 链路探针）；`tools/tsecbench/bench_orchestrate.py`（VPN 重连 + 容器上限管理跑分编排）；`tools/tsecbench/build-linux.sh`（静态交叉编译）。
 
 ---
 
-## Architecture
+## 安全边界与合规
 
-ARTEX is an **LLM multi-agent-driven autonomous penetration testing system**: a Go monolithic
-backend (with the Next.js UI embedded) + PostgreSQL. Agent capabilities come from the
-[`norma`](https://github.com/Autumn-27/norma) SDK (`agentcore` / `tool` / `permission` / `harness` /
-`memory` / `transcript`). At its core is the **dual-graph architecture**, plus two autonomy
-mechanisms: **process-level information exchange between workers** and the **planner's multi-round
-shared todolist**.
+- **目标闸门**：只有全部目标达成才允许收官；未完成如实标注，绝不假装跑完；
+- **证据闸门**：critical/high 必须附可机械复现证据；换身份/换参数顺序/换客户端复现——「确认了才报」；
+- **写回守卫**：`record_fact`/`report_finding` 锚定非本任务自有范围资产时直接拒绝；
+- **审批闸门**：`deny` 明令禁止 / `judge` 模型裁决 / `ask` 人工确认，规则级 timeout 真生效；
+- **成本闸**：单意图共享成本预算，超限即停；
+- **授权边界**：task_scope 挂资产图，agent 只在授权范围内推进。
 
-```mermaid
-flowchart TB
-  subgraph FE["Frontend Next.js (go:embed embedded single binary)"]
-    UI["Dashboard · Tasks · Assets · Coverage graph · Traffic · Workspace · System settings"]
-  end
-  subgraph SRV["server (Go net/http)"]
-    API["REST /api/*  JWT auth  SSE"]
-    ENG["engine scheduling loop"]
-    MGR["Manager  task/engine/store lifecycle"]
-  end
-  subgraph AG["agent (norma SDK)"]
-    GO["goals  goal decomposition + scope extraction"]
-    PL["planner  the planner (sole intent generator)"]
-    WK["worker  executor ×N"]
-    MA["mainagent  human-in-the-loop"]
-  end
-  subgraph DB["PostgreSQL"]
-    AGRAPH["Asset graph  assets / companies / task_scope"]
-    EGRAPH["Exploration graph  exploration_nodes / anchors / activity"]
-  end
-  subgraph SUB["Supporting subsystems"]
-    PROXY["Traffic recording proxy  MITM + CA tracing"]
-    GUARD["guard / intercept  tool approval gate"]
-    ENR["enrich  DNS / HTTP async enrichment"]
-    EXT["MCP · skills · memory · report"]
-  end
-
-  UI -->|HTTP| API
-  API --> MGR --> ENG
-  ENG --> PL
-  ENG --> WK
-  API --> MA
-  API --> GO
-  PL --> DB
-  WK --> DB
-  MA --> DB
-  GO --> DB
-  WK -->|"Bash / HTTP fully traced"| PROXY
-  WK --> GUARD
-  WK --> ENR
-  PL -.-> EXT
-  WK -.-> EXT
-  MA -.-> EXT
-```
-
-| Layer | Responsibility |
-| --- | --- |
-| **Frontend** | Next.js static export embedded via `go:embed`; tasks, assets, exploration and coverage graphs, traffic, human-in-the-loop chat |
-| **server** | `net/http` routing, JWT auth, SSE; `Manager` owns tasks, engines and DB stores |
-| **engine** | One `plannerLoop` + N worker goroutines per task; intent claiming, timeout/pause/drain |
-| **agent** | goals / planner / worker / mainagent; `ToolSet` exposes the dual graphs as LLM tools |
-| **db** | PostgreSQL persistence (pgx); embedded schema and numbered migrations applied at startup |
-| **Supporting** | Recording MITM proxy, approval gate, async enrichment, MCP/skills/memory/report |
-
-For the code-level map (execution flow, trust boundaries, decisions) see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); for startup, configuration precedence,
-backup and key rotation see [docs/OPS.md](docs/OPS.md).
+> **合规红线**：白泽仅供**个人学习、代码研究与本地隔离环境技术验证**使用，**严禁对任何线上系统或网站发起实际测试**。使用者须自行遵守所在国家/地区法律法规（中国大陆包括《网络安全法》《数据安全法》《个人信息保护法》）。**AGPL-3.0**：若你修改本项目并通过网络向用户提供服务，须向用户公开对应完整源码。
 
 ---
 
-## Security
+## FAQ
 
-Please report vulnerabilities privately through GitHub Security Advisories; see
-[SECURITY.md](SECURITY.md).
-
-Operational security properties:
-
-- **Secrets at rest**: LLM keys/proxies/gateway headers, MCP environment, task credentials, notification config,
-  the chat bot token,
-  search keys, proxies, custom-tool execution specs, capture-proxy rewrite rules and traffic
-  evidence snapshots are encrypted
-  with AES-256-GCM using `keys/secret.key` (or `ARTEX_SECRET_KEY`). ARTEX refuses to start when
-  encrypted data exists and no usable key is available.
-- **First-run claim**: `/setup` requires a one-time token printed at startup; the UI binds to
-  `127.0.0.1` by default.
-- **Login protection**: 10 attempts per minute per client IP, with `ARTEX_TRUSTED_PROXIES` for
-  correct client attribution behind a reverse proxy.
-- **Untrusted tool output**: framed as data for every agent by default (prompt-injection boundary).
-- **Release integrity**: SHA-256 sums, CycloneDX SBOM and GitHub build provenance attestations for
-  release archives.
+| 问题 | 处理 |
+|---|---|
+| 首次访问没有 `/setup` | 检查是否已初始化管理员密码；若已初始化，直接登录页 |
+| 任务不推进 | 确认 LLM 通道已配置且能连通；看任务详情的 activity 是否有模型报错 |
+| Agent 连不上目标 | 检查出网白名单 `egress_allowlist`（空白=关闭）；目标是否在 `task_scope` 授权内 |
+| 想要多模型分工 | 用角色路由：`chat`/`task`/`agent` 各绑不同 profile（`PUT /api/llm/roles`） |
+| Token 消耗过快 | 开启多通道轮询 + 单意图成本预算闸；用便宜模型跑侦察 |
+| 更新后起不来 | 检查 `start.sh` 退出码（`selfupdate` 协议）；确认 `baize.new` 可执行 |
+| 局域网其他机器能访问后台 | 默认绑 `:8787` 全网卡，请启用 Basic Auth 或改 `-addr 127.0.0.1:8787` |
+| 要参加 TSecBench 评测 | 用 `tools/tsecbench/fence_off.sh` 关围栏 → `tsec_probe.py all` 验链路 → `bench_orchestrate.py` 跑分 |
 
 ---
 
-## About this project
+## 文档索引
 
-This repository is the actively maintained community continuation of ARTEX, originally by [Autumn-27](https://github.com/Autumn-27). It diverges from the original with its own features and fixes, tracked in [CHANGELOG.md](CHANGELOG.md), under the same AGPL-3.0 license. The original repository is no longer public, so the link points to the author profile.
+- 使用教程：`docs/白泽使用教程-2026-12-04.md`
+- 漏洞库驱动挖洞：`docs/漏洞库驱动挖洞.md`
+- 单域名渗透操作动线：`docs/白泽单域名渗透操作动线-2026-12-04.md`
+- 架构：`docs/ARCHITECTURE.md` · 运维：`docs/OPS.md` · 沙箱：`docs/SANDBOX.md`
+- 证据链方法论：`docs/evidence-chain-methodology.md`
+- 三道观测闸门：`docs/智能体安全-白泽三道观测闸门.md`
+- TSecBench 评测：`docs/TSecBench评测-围栏全关与五项风险-2026-12-04.md`
 
 ---
 
-## References and prior art
+## 许可证
 
-- [Cairn](https://github.com/oritera/Cairn)
-- Approval-details UI inspired by [AegisHook](https://github.com/RuoJi6/AegisHook)
-
----
-
-## License and disclaimer
-
-### Open source license
-
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**; see the
-[LICENSE](LICENSE) file for the full terms.
-
-Anyone may use, modify and distribute this project, but **derivative works must also be open-sourced
-under AGPL-3.0**; in particular, **if you modify this project and provide it to users over a
-network (for example as an online service), you must make the corresponding complete source code
-available to those users**.
-
-> **Important**: the open source license does not restrict how the software is used. The usage
-> restrictions and disclaimer below are additional terms from the maintainers.
-
-**ARTEX is an offensive-security tool. Use it only against systems you own, or that you are
-explicitly authorized to test (your own lab, your organization's assets, or a bug bounty /
-vulnerability disclosure program's targets within its published scope and rules of engagement).
-Any use without authorization violates these terms.**
-
-### Permitted use
-
-- Read, learn and study this project's source code;
-- Run it against systems you own or in isolated lab environments;
-- Run it against authorized bug bounty / vulnerability disclosure targets, within their published
-  scope and rules of engagement;
-- Academic research and code review.
-
-### Prohibited actions
-
-- Scanning, probing, exploiting or attacking any website, online service or networked system
-  without the explicit authorization of its owner;
-- Testing outside a program's published scope, or in violation of its rules of engagement;
-- Illegal intrusion, data theft, extortion, denial of service, or any destructive or criminal
-  activity;
-- Any use that violates the laws and regulations of your country or region.
-
-### Compliance responsibility
-
-Users must comply with all laws and regulations of their country or region regarding cybersecurity,
-data protection and computer crime. **All legal liability and consequences arising from the use of
-this tool are borne by the user.**
-
-### Disclaimer
-
-This project is provided "as is", without any express or implied warranty. The authors and
-contributors are not liable for any direct or indirect loss, data loss, system damage or legal
-dispute caused by the use of this tool (whether used properly or not). **Downloading, installing or
-using this project means you have read, understood and agreed to all of the above terms.**
-
-## Container Sandbox (`ARTEX_SANDBOX=required` default)
-
-> **Breaking change:** `ARTEX_SANDBOX` defaults to `required`. Agent commands
-> (`Bash`, shell, custom command/script tools) execute inside disposable per-task
-> `artex-worker` containers via `artex-runner` rather than on the panel container.
-> If `artex-runner` is unavailable, ARTEX refuses to start tasks and pauses
-> running tasks with no local fallback. To explicitly opt out for local
-> development, set `ARTEX_SANDBOX=off` (logs a loud startup banner and writes
-> `sandbox=off` into each task's event log).
-
-The runner, worker and proxy services are part of `docker-compose.yml` and the
-GHCR compose file. `install.sh` and `update.sh` generate `ARTEX_RUNNER_TOKEN` and
-build the three images:
-
-```bash
-./install.sh          # first install
-./update.sh           # existing checkout
-```
-
-Manual, from a source checkout:
-
-```bash
-# Put ARTEX_RUNNER_TOKEN=$(openssl rand -hex 32) in .env once.
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d
-```
-
-From the published images:
-
-```bash
-# ARTEX_RUNNER_TOKEN must be set in .env.
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-`docker-compose.sandbox.yml` remains as a compatibility overlay for existing
-commands; it is no longer required.
-
-See [`docs/SANDBOX.md`](docs/SANDBOX.md) for the runner API, per-task internal
-network, HTTP/SOCKS5 egress allowlist proxy, and security boundary.
+[GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）。
