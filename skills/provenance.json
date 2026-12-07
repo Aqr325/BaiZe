@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-05T16:02:20+08:00",
+  "generated": "2026-12-06T15:27:45+08:00",
   "skills": {
     "agentic-detections": {
       "origin": "https://github.com/ThreatDefence/agentic-attack-detections",
@@ -11,12 +11,16 @@
     "anthropic-cybersecurity": {
       "origin": "https://github.com/mukul975/Anthropic-Cybersecurity-Skills",
       "pinned": "2026-12-05",
-      "tree_hash": "6984551dd6aead28de1a2ff52f03b28c16cb6baf17bc5973b0041f28745d7170"
+      "tree_hash": "6984551dd6aead28de1a2ff52f03b28c16cb6baf17bc5973b0041f28745d7170",
+      "scan_verdict": "warned",
+      "last_scan": "2026-12-06 15:27:43"
     },
     "api-recon": {
       "origin": "local:self-made",
       "pinned": "2026-12-05",
-      "tree_hash": "ae8c0a0aae006977d09bd814b4a184de79eeccab1d8e0dccccae979727e75038"
+      "tree_hash": "ae8c0a0aae006977d09bd814b4a184de79eeccab1d8e0dccccae979727e75038",
+      "scan_verdict": "clean",
+      "last_scan": "2026-12-06 15:27:43"
     },
     "authentication": {
       "origin": "https://github.com/transilienceai/communitytools",
@@ -105,7 +109,9 @@
     "cyber-monster": {
       "origin": "https://github.com/W4L33Dx/Cyber-Monster",
       "pinned": "2026-12-05",
-      "tree_hash": "5485d4d59c088c0412cbca6acd76f48b6803a1fd99112a2499ba0854906d97bc"
+      "tree_hash": "5485d4d59c088c0412cbca6acd76f48b6803a1fd99112a2499ba0854906d97bc",
+      "scan_verdict": "clean",
+      "last_scan": "2026-12-06 15:27:45"
     },
     "evidence-chain": {
       "origin": "local:self-made",
@@ -227,7 +233,9 @@
     "red-team-ops": {
       "origin": "https://github.com/JoasASantos/Awesome-Red-Team-Operations",
       "pinned": "2026-12-05",
-      "tree_hash": "eaeeba8e5d3807b21d484ee8858189c68b3fbea38b8f4a1b963613854833a833"
+      "tree_hash": "eaeeba8e5d3807b21d484ee8858189c68b3fbea38b8f4a1b963613854833a833",
+      "scan_verdict": "clean",
+      "last_scan": "2026-12-06 15:27:45"
     },
     "scopesentry": {
       "origin": "local:self-made",

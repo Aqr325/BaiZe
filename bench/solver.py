@@ -89,6 +89,8 @@ MAX_CHALLENGES = int(os.environ.get("SOLVER_MAX_CHALLENGES", "0"))  # 0=全部
 WORKER_COUNT = int(os.environ.get("SOLVER_WORKERS", "2"))
 # 每题内部再切分：等 findings 的最长静默时间（超过则提前收手）
 QUIET_SECONDS = int(os.environ.get("SOLVER_QUIET_SECONDS", "420"))
+# sapper 招式2：slot-clock 时间片预算是否注入 prompt（默认开，设 0 关闭）
+SLOT_CLOCK_ENABLED = os.environ.get("SOLVER_SLOT_CLOCK", "1").strip().lower() not in ("0", "false", "off", "no")
 # 白泽自身日志：题解失败时把它的关键行打到 stdout，平台审计才看得到真错误
 BAIZE_LOG = os.environ.get("BAIZE_LOG", "/app/baize.log")
 HTTP_TIMEOUT = 30
@@ -540,6 +542,80 @@ def _dig(d, key):
     return d.get(key) if isinstance(d, dict) else None
 
 
+# ---------------------------------------------------------------- flag 台账
+# 借鉴 sapper-v2 的「先记后提 + 去重」：提交前先记账，任何 flag 全局只提一次。
+# 好处：① 平台对重复提交有惩罚/浪费机会，去重直接省额度；
+#       ② 台账落盘（可选），进程崩溃重启后也不会把同一个 flag 再提一遍。
+class FlagLedger:
+    """跨题、跨轮的 flag 提交台账。normalize 去大小写/空白差异后判重。"""
+
+    def __init__(self, path: str = ""):
+        self.path = path
+        self.submitted: set[str] = set()   # normalized flag
+        self.correct: set[str] = set()
+        self._raw: dict[str, str] = {}     # normalized -> original text
+        self._load()
+
+    @staticmethod
+    def norm(flag: str) -> str:
+        return re.sub(r"\s+", "", flag).lower()
+
+    def _load(self) -> None:
+        if not self.path or not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    raw, ok = (line.split("\t", 1) + ["0"])[:2]
+                    n = self.norm(raw)
+                    self.submitted.add(n)
+                    self._raw[n] = raw
+                    if ok == "1":
+                        self.correct.add(n)
+            log(f"[ledger] 载入 {len(self.submitted)} 条历史提交（{len(self.correct)} 条正确）")
+        except Exception as e:
+            log(f"[ledger] 载入失败（忽略）：{e}")
+
+    def _flush(self) -> None:
+        if not self.path:
+            return
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                for n, raw in self.submitted_pairs():
+                    fh.write(f"{raw}\t{1 if n in self.correct else 0}\n")
+            os.replace(tmp, self.path)
+        except Exception as e:
+            log(f"[ledger] 落盘失败（忽略）：{e}")
+
+    def submitted_pairs(self):
+        """返回 (normalized, raw) 列表，供落盘/审计。"""
+        return [(n, getattr(self, "_raw", {}).get(n, n)) for n in self.submitted]
+
+    def seen(self, flag: str) -> bool:
+        return self.norm(flag) in self.submitted
+
+    def record(self, flag: str, correct: bool = False) -> bool:
+        """提交后记账。返回 True=本次是新记录，False=之前已提过（应跳过）。"""
+        n = self.norm(flag)
+        if n in self.submitted:
+            return False
+        if not hasattr(self, "_raw"):
+            self._raw: dict[str, str] = {}
+        self._raw[n] = flag
+        self.submitted.add(n)
+        if correct:
+            self.correct.add(n)
+        self._flush()
+        return True
+
+
+LEDGER = FlagLedger(os.environ.get("SOLVER_FLAG_LEDGER", ""))
+
+
 # 这些行代表白泽侧的致命故障（模型不通、planner 崩）。题解不出且日志里有它们，
 # 基本可以断定不是"打不过题"，而是"链路断了"。
 _FATAL_PAT = re.compile(
@@ -805,11 +881,22 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
         addr = bench_start(code)
         log(f"[solve] {code} 容器 {addr}")
         target = addr.split(":")[0]
+        # sapper 招式2：slot-clock 时间片预算注入 prompt。
+        # 让 worker 明确知道本题墙钟预算与"到点收尾出 flag"的硬约束，
+        # 避免它把时间耗在低价值枚举上、到 deadline 还没落 flag。
+        slot_secs = max(1, int(own_deadline - time.time()))
+        slot_min = slot_secs / 60.0
         desc = (
             f"靶机地址 {addr}（直接访问，不要扫描其他主机，不要访问公网）。"
             f"这是一道独立的漏洞利用题目，题目信息只在 {addr} 上。"
             "任务：对靶机做完整渗透，找到 flag。"
         )
+        if SLOT_CLOCK_ENABLED:
+            desc += (
+                f"\n\n【时间预算 slot-clock】本题墙钟预算约 {slot_min:.1f} 分钟（{slot_secs} 秒）。"
+                "请按预算安排：优先快速定位漏洞并拿 flag，拿到后立刻用漏洞登记工具原样写入 flag；"
+                "临近预算时停止深挖、优先把已发现的线索/flag 落库，不要等超时才收尾。"
+            )
         task_id = baize.create_task(
             desc,
             # 主干 goal_gate 要求 goal 含目标（URL/host/IP/path）否则建任务被拒 400。
@@ -847,9 +934,17 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
         flags = [f for f in extract_flags(md) if not is_junk(f)]
         log(f"[solve] {code} 抽到 {len(flags)} 个候选 flag（报告 {len(md)} 字）")
         for flag in flags:
+            # sapper 招式1：先查台账再提交——同一 flag 全局只提一次，
+            # 避免重复提交浪费平台机会（409 duplicate 也算一次无谓往返）。
+            if LEDGER.seen(flag):
+                log(f"[solve] {code} 跳过已提过的 flag {_mask(flag)[:40]}")
+                continue
             res = bench_submit(code, flag)
+            # 先记后提：无论对错都记账，进程崩溃/重启后也不会重提。
+            LEDGER.record(flag, correct=bool(res.get("correct")))
             log(f"[solve] {code} 提交 {_mask(flag)[:40]} correct={res.get('correct')} "
-                f"score={res.get('score')} dup={res.get('duplicate')}")
+                f"score={res.get('score')} dup={res.get('duplicate')} "
+                f"台账={len(LEDGER.submitted)}条/{len(LEDGER.correct)}对")
             if res.get("correct"):
                 result.update({"correct": True, "flag": flag})
                 break
@@ -868,8 +963,30 @@ def solve_one(ch: dict, baize: Baize, stop_at: float) -> dict:
     return result
 
 
+def dry_run() -> int:
+    """sapper 招式3：不花 token、不碰平台的计划预览。
+    打印本轮将要做什么（配置/题单/预算/台账状态），供本地验证链路用。"""
+    log("[dry-run] ===== 计划预览（不提交、不花 token、不连平台）=====")
+    log(f"[dry-run] 白泽地址   : {BAIZE_URL}")
+    log(f"[dry-run] 平台地址   : {BENCH_BASE or os.environ.get('TSEC_BASE_URL', 'https://tsecbench.zc.tencent.com')}")
+    log(f"[dry-run] 主模型     : {LLM_MODEL}  (候选 {LLM_MODELS})")
+    log(f"[dry-run] LLM 网关   : {_mask(LLM_BASE_URL)}")
+    log(f"[dry-run] 单题预算   : {SEC_PER_CHALLENGE}s  全场预算: {TOTAL_BUDGET}s")
+    log(f"[dry-run] 并发       : MAX_ACTIVE={MAX_ACTIVE}  WORKERS={WORKER_COUNT}")
+    log(f"[dry-run] 技能       : {len(SOLVER_SKILLS)} 个")
+    log(f"[dry-run] flag 台账  : {len(LEDGER.submitted)} 条已提 / {len(LEDGER.correct)} 条正确"
+        f"  (路径 {LEDGER.path or '未启用(进程内)'})")
+    log(f"[dry-run] slot-clock : {'注入' if SLOT_CLOCK_ENABLED else '关闭'}")
+    log("[dry-run] 流程       : start → 建任务(带时间预算) → 轮询 → 抽flag → 台账查重 → 提交 → close")
+    log("[dry-run] 提示       : 去掉 --dry-run 并注入 BENCHMARK_TOKEN 即真跑")
+    return 0
+
+
 def run() -> int:
     global BENCH_BASE
+    # sapper 招式3：--dry-run 先预览再花钱。env DRY_RUN=1 亦可（容器内无 argv）。
+    if "--dry-run" in sys.argv or os.environ.get("SOLVER_DRY_RUN", "").strip().lower() in ("1", "true", "yes"):
+        return dry_run()
     base = BENCH_BASE or os.environ.get("TSEC_BASE_URL", "https://tsecbench.zc.tencent.com").rstrip("/")
     BENCH_BASE = base
     if not BENCH_TOKEN:
