@@ -101,3 +101,15 @@ mcp-servers/
 release/
 egress-guard/
 server/scenario_decisions.log
+
+# BaiZe binary swap artifacts (staging build / versioned backups next to the exe).
+# `*.exe` above only matches bare `.exe`; these carry a suffix (e.g. baize.exe.new,
+# baize.exe.pre-swap-backup) and would otherwise get staged by `git add -A`.
+/baize.exe.new
+/baize.exe.new.sha256
+/baize.exe.pre-*
+/baize.exe.bak
+/baize.exe~
+
+# e2e test data (task transcripts / fixtures, never committed)
+/data-e2e/
