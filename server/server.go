@@ -58,6 +58,9 @@ type Server struct {
 	lastCPUAt  time.Time
 	// lastLogPrune 是上次 server_logs 保留策略修剪时刻（log_retention.go）。
 	lastLogPrune time.Time
+	// lastVulnIntelSync 是上次漏洞情报定时同步时刻（vuln_intel_tick.go）。
+	// zero 表示从未同步过（启动后约 90s 首轮）；持久化在 sched state 以便重启续跑。
+	lastVulnIntelSync time.Time
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
@@ -942,6 +945,10 @@ func (s *Server) Handler() http.Handler {
 	// 漏洞情报时间流（对标破军 Pojun「NVD/KEV/GHSA/PoC」）：列表/查询/任务关联。
 	mux.HandleFunc("GET /api/vuln-intel", s.vulnIntelHandler)
 	mux.HandleFunc("POST /api/vuln-intel/sync", s.vulnIntelSyncHandler)
+	mux.HandleFunc("GET /api/vuln-intel/config", s.vulnIntelConfigHandler)
+	mux.HandleFunc("PUT /api/vuln-intel/config", s.vulnIntelConfigSaveHandler)
+	mux.HandleFunc("GET /api/vuln-intel/stats", s.vulnIntelStatsHandler)
+	mux.HandleFunc("POST /api/vuln-intel/test", s.vulnIntelTestHandler)
 	mux.HandleFunc("GET /api/vuln-intel/{cve}", s.vulnIntelByCVEHandler)
 	mux.HandleFunc("POST /api/vuln-intel/{id}/link", s.vulnIntelLinkHandler)
 	mux.HandleFunc("GET /api/tasks/{id}/vuln-intel", s.taskVulnIntelHandler)

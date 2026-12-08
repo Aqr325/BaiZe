@@ -1997,12 +1997,19 @@ CREATE TABLE IF NOT EXISTS vuln_intel (
     modified     TIMESTAMPTZ,
     first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    epss_score       DOUBLE PRECISION NOT NULL DEFAULT 0,   -- EPSS 评分 0..1（破军对标，search_vulns 排序）
+    epss_percentile  DOUBLE PRECISION NOT NULL DEFAULT 0    -- EPSS 百分位 0..1
 );
 CREATE INDEX IF NOT EXISTS idx_vuln_intel_source ON vuln_intel(source);
 CREATE INDEX IF NOT EXISTS idx_vuln_intel_severity ON vuln_intel(severity);
 CREATE INDEX IF NOT EXISTS idx_vuln_intel_published ON vuln_intel(published DESC);
 CREATE INDEX IF NOT EXISTS idx_vuln_intel_last_seen ON vuln_intel(last_seen DESC);
+-- 老库升级：CREATE TABLE IF NOT EXISTS 不会给已存在表加列，这里幂等补齐。
+ALTER TABLE vuln_intel ADD COLUMN IF NOT EXISTS epss_score DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE vuln_intel ADD COLUMN IF NOT EXISTS epss_percentile DOUBLE PRECISION NOT NULL DEFAULT 0;
+-- epss 索引必须在 ALTER 之后建：老库先补列再建索引，否则引用尚不存在的列（SQLSTATE 42703）。
+CREATE INDEX IF NOT EXISTS idx_vuln_intel_epss ON vuln_intel(epss_score DESC);
 
 -- vuln_intel_task_links：情报 ↔ 任务多对多关联（任务情报）。
 CREATE TABLE IF NOT EXISTS vuln_intel_task_links (

@@ -11,24 +11,26 @@ import (
 // VulnIntel 是漏洞情报时间流的一行（情报运营，对标破军 Pojun「NVD/KEV/GHSA/PoC 时间流」）。
 // 一条情报一个 CVE，source 区分来源；published/modified 构成时间序列。
 type VulnIntel struct {
-	ID          int64      `json:"id"`
-	CVEID       string     `json:"cve_id"`
-	Source      string     `json:"source"` // nvd / kev / ghsa / poc
-	Title       string     `json:"title"`
-	Severity    string     `json:"severity"`
-	CVSS        float64    `json:"cvss"`
-	Description string     `json:"description"`
-	Published   *time.Time `json:"published,omitempty"`
-	Modified    *time.Time `json:"modified,omitempty"`
-	FirstSeen   time.Time  `json:"first_seen"`
-	LastSeen    time.Time  `json:"last_seen"`
+	ID             int64      `json:"id"`
+	CVEID          string     `json:"cve_id"`
+	Source         string     `json:"source"` // nvd / kev / ghsa / poc
+	Title          string     `json:"title"`
+	Severity       string     `json:"severity"`
+	CVSS           float64    `json:"cvss"`
+	Description    string     `json:"description"`
+	Published      *time.Time `json:"published,omitempty"`
+	Modified       *time.Time `json:"modified,omitempty"`
+	FirstSeen      time.Time  `json:"first_seen"`
+	LastSeen       time.Time  `json:"last_seen"`
+	EpssScore      float64    `json:"epss_score"`
+	EpssPercentile float64    `json:"epss_percentile"`
 }
 
-const vulnIntelCols = `id,cve_id,source,COALESCE(title,''),COALESCE(severity,''),COALESCE(cvss,0),COALESCE(description,''),published,modified,first_seen,last_seen`
+const vulnIntelCols = `id,cve_id,source,COALESCE(title,''),COALESCE(severity,''),COALESCE(cvss,0),COALESCE(description,''),published,modified,first_seen,last_seen,COALESCE(epss_score,0),COALESCE(epss_percentile,0)`
 
 func scanVulnIntel(sc interface{ Scan(...any) error }, v *VulnIntel) error {
 	return sc.Scan(&v.ID, &v.CVEID, &v.Source, &v.Title, &v.Severity, &v.CVSS, &v.Description,
-		&v.Published, &v.Modified, &v.FirstSeen, &v.LastSeen)
+		&v.Published, &v.Modified, &v.FirstSeen, &v.LastSeen, &v.EpssScore, &v.EpssPercentile)
 }
 
 // UpsertVulnIntel 录入/更新一条漏洞情报（按 cve_id upsert）。last_seen 刷新。
@@ -192,6 +194,93 @@ func (s *VulnIntelStore) Search(ctx context.Context, query string, limit int) ([
 			return nil, err
 		}
 		out = append(out, &v)
+	}
+	return out, rows.Err()
+}
+
+// VulnIntelStats 是全库漏洞情报统计（对标破军统计卡片：CVE/KEV/PoC/EPSS）。
+type VulnIntelStats struct {
+	Total        int     `json:"total"`
+	NVD          int     `json:"nvd"`
+	KEV          int     `json:"kev"`
+	GHSA         int     `json:"ghsa"`
+	PoC          int     `json:"poc"`
+	EpssScored   int     `json:"epss_scored"`
+	EpssCoverage float64 `json:"epss_coverage"` // scored/total (0..1)
+}
+
+// VulnIntelStats 统计全库：按 source 计数 + EPSS 已评分覆盖率。
+func (d *DB) VulnIntelStats(ctx context.Context) (*VulnIntelStats, error) {
+	var s VulnIntelStats
+	err := d.QueryRowContext(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE source='nvd'),
+		       count(*) FILTER (WHERE source='kev'),
+		       count(*) FILTER (WHERE source='ghsa'),
+		       count(*) FILTER (WHERE source='poc'),
+		       count(*) FILTER (WHERE epss_score > 0)
+		FROM vuln_intel`).Scan(&s.Total, &s.NVD, &s.KEV, &s.GHSA, &s.PoC, &s.EpssScored)
+	if err != nil {
+		return nil, err
+	}
+	if s.Total > 0 {
+		s.EpssCoverage = float64(s.EpssScored) / float64(s.Total)
+	}
+	return &s, nil
+}
+
+// EpssScore 是 EPSS 一行（cve_id → score/percentile）。
+type EpssScore struct {
+	Score      float64
+	Percentile float64
+}
+
+// UpdateEpssScores 批量更新库内已有 CVE 的 EPSS 评分（破军「同步 EPSS 每日评分」）。
+// 只更新已在库中的 cve_id（EPSS 全量几十万行，仅落库内子集）。返回更新条数。
+func (d *DB) UpdateEpssScores(ctx context.Context, scores map[string]EpssScore) (int, error) {
+	if len(scores) == 0 {
+		return 0, nil
+	}
+	updated := 0
+	for cve, es := range scores {
+		res, err := d.ExecContext(ctx,
+			`UPDATE vuln_intel SET epss_score=$2, epss_percentile=$3, updated_at=now() WHERE cve_id=$1`,
+			cve, es.Score, es.Percentile)
+		if err != nil {
+			return updated, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			updated += int(n)
+		}
+	}
+	return updated, nil
+}
+
+// RecentVulnIntelCVEs 返回最近 days 天内发布的 CVE id 列表（按时间倒序，用于
+// GitHub PoC 聚合的候选集）。limit 上限 500。
+func (d *DB) RecentVulnIntelCVEs(ctx context.Context, days int, limit int) ([]string, error) {
+	if days <= 0 {
+		days = 7
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := d.QueryContext(ctx, `
+		SELECT cve_id FROM vuln_intel
+		WHERE COALESCE(published, first_seen) >= now() - ($1::int * interval '1 day')
+		ORDER BY COALESCE(published, first_seen) DESC
+		LIMIT $2`, days, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

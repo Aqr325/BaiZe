@@ -2118,6 +2118,61 @@ export interface IntelligencePage {
   enabled: boolean;
 }
 
+// ---- 漏洞情报（对标破军 Pojun「漏洞情报」，/api/vuln-intel/*）----
+export interface VulnIntel {
+  id: string;
+  cve_id: string;
+  source: string; // nvd / kev / ghsa / poc
+  title: string;
+  severity: string; // critical / high / medium / low / none
+  cvss: number;
+  description: string;
+  published?: string;
+  modified?: string;
+  first_seen: string;
+  last_seen: string;
+  epss_score: number;
+  epss_percentile: number;
+}
+
+export interface VulnIntelStats {
+  total: number;
+  nvd: number;
+  kev: number;
+  ghsa: number;
+  poc: number;
+  epss_scored: number;
+  epss_coverage: number; // 0..1
+}
+
+export interface VulnIntelConfig {
+  sync_enabled: boolean;
+  interval_mins: number; // 定时周期（分钟）
+  nvd_api_key: string;
+  github_token: string;
+  proxy: string;
+  backfill_days: number; // 首次回填天数
+  run_limit_mins: number; // 单轮上限分钟
+  epss_daily: boolean;
+  aggregate_poc: boolean;
+}
+
+export interface VulnIntelSyncResult {
+  source: string;
+  fetched: number;
+  upserted: number;
+  skipped: number;
+  errors: number;
+  first_error?: string;
+}
+
+export interface VulnIntelTestResult {
+  nvd: { ok: boolean; error?: string };
+  kev: { ok: boolean; error?: string };
+  ghsa: { ok: boolean; error?: string };
+  epss: { ok: boolean; error?: string };
+}
+
 // ---- 出口代理连通性测试（POST /api/settings/proxy/test）----
 export interface EgressProbeResult {
   ok: boolean;

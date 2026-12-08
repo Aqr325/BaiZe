@@ -132,6 +132,11 @@ import type {
   UsageStats,
   WorkspaceFile,
   WorkspaceListing,
+  VulnIntel,
+  VulnIntelConfig,
+  VulnIntelStats,
+  VulnIntelSyncResult,
+  VulnIntelTestResult,
 } from "@/lib/types";
 
 /**
@@ -511,6 +516,26 @@ export const api = {
   health: () => get<{ ok: boolean }>("/health"),
   version: () => http<{ version: string }>("/version", { cache: "no-store" }),
   systemMetrics: () => get<SystemMetrics>("/system/metrics"),
+
+  // ---- 漏洞情报（对标破军 Pojun「漏洞情报」）----
+  vulnIntelList: (params?: { source?: string; severity?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.source) q.set("source", params.source);
+    if (params?.severity) q.set("severity", params.severity);
+    if (params?.limit) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    return http<{ total: number; items: VulnIntel[] }>(`/vuln-intel${qs ? `?${qs}` : ""}`).then((r) => ({
+      total: r.total,
+      items: arr<VulnIntel>(r.items),
+    }));
+  },
+  vulnIntelByCVE: (cve: string) => http<VulnIntel>(`/vuln-intel/${encodeURIComponent(cve)}`),
+  vulnIntelSync: (body?: { source?: string; days?: number }) =>
+    post<{ source: string; days: number; results: VulnIntelSyncResult[] }>("/vuln-intel/sync", body ?? {}),
+  vulnIntelStats: () => http<VulnIntelStats>("/vuln-intel/stats"),
+  vulnIntelConfig: () => http<VulnIntelConfig>("/vuln-intel/config"),
+  vulnIntelSaveConfig: (c: VulnIntelConfig) => put<{ saved: VulnIntelConfig }>("/vuln-intel/config", c),
+  vulnIntelTest: () => post<VulnIntelTestResult>("/vuln-intel/test", {}),
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
