@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -210,10 +211,13 @@ func constraintDTOs(in []db.Constraint) []ConstraintDTO {
 	return out
 }
 
-// buildTaskFence 由结构化约束（match+pattern 均非空）构建本任务的 Fence。
-// 无结构化 allow 规则时 Fence 不激活（Active()==false），守卫回落到 deny 清单升级。
+// buildTaskFence 由结构化约束（match+pattern 均非空）+ 本任务 scope 构建 Fence。
+// scope（task_scope 的 ip/cidr/domain）自动转成 allow host 规则：授权目标内的
+// 工具调用直接放行，只有越界才转人工审批。这样既保住 deny 安全边界，又避免
+// "有 deny 约束 → 一刀切转人工"把无人值守任务的每个调用都吊死在审批页。
+// 无 allow 规则时 Fence 不激活（Active()==false），守卫回落到 deny 清单升级。
 // AuthzStore 就是 ExplorationStore 本身（实现 IsFenceAuthorized/AddFenceAuthz）。
-func buildTaskFence(store *db.ExplorationStore) *guard.Fence {
+func buildTaskFence(store *db.ExplorationStore, assets *db.AssetStore, taskID int64) *guard.Fence {
 	if store == nil {
 		return nil
 	}
@@ -233,7 +237,65 @@ func buildTaskFence(store *db.ExplorationStore) *guard.Fence {
 			Text:    c.Text,
 		})
 	}
+	// task_scope → allow host：范围内直接放行。读库失败时保持原规则集，不误放行。
+	if assets != nil && taskID > 0 {
+		if scopes, err := assets.ListTaskScope(taskID); err == nil {
+			rules = append(rules, scopeFenceRules(scopes)...)
+		}
+	}
 	return guard.NewFence(rules, store)
+}
+
+// scopeFenceRules 把 task_scope 的授权目标转成 Fence allow host 规则。
+// 只转换能精确表达为 glob 的类型：ip/cidr 的精确主机或整字节前缀、域名。
+// 无法安全表达的类型（company/icp/keyword、非整字节 CIDR）一律跳过——
+// 宁可多一次越界转人工，绝不误放行。
+func scopeFenceRules(scopes []db.TaskScope) []guard.FenceRule {
+	var out []guard.FenceRule
+	add := func(pattern string) {
+		pattern = strings.ToLower(strings.TrimSpace(pattern))
+		if pattern != "" && pattern != "*" {
+			out = append(out, guard.FenceRule{
+				Kind: "allow", Match: "host", Pattern: pattern, Text: "task_scope 授权目标",
+			})
+		}
+	}
+	for _, sc := range scopes {
+		switch sc.Kind {
+		case "ip", "cidr":
+			add(cidrHostPattern(sc.Net))
+		case "root_domain", "subdomain":
+			d := strings.TrimSpace(sc.Domain)
+			if d == "" {
+				d = strings.TrimSpace(sc.Value)
+			}
+			add(strings.TrimPrefix(d, "."))
+		}
+	}
+	return out
+}
+
+// cidrHostPattern 把 CIDR 转成 Fence host 匹配的 glob。
+// 精确主机（/32、/128）→ 裸地址；IPv4 整字节前缀（如 /24）→ 192.168.1.*；
+// 非整字节前缀或解析失败 → 空串（跳过，保守拒绝）。
+func cidrHostPattern(netStr string) string {
+	netStr = strings.TrimSpace(netStr)
+	if netStr == "" {
+		return ""
+	}
+	ip, network, err := net.ParseCIDR(netStr)
+	if err != nil {
+		return ""
+	}
+	ones, bits := network.Mask.Size()
+	if ones == bits {
+		return ip.String()
+	}
+	if bits == 32 && ones%8 == 0 {
+		parts := strings.Split(network.IP.String(), ".")
+		return strings.Join(parts[:ones/8], ".") + ".*"
+	}
+	return ""
 }
 
 // --- 越界授权（FenceAuthz）端点 ---
@@ -250,7 +312,8 @@ func (s *Server) listFenceAuthz(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	fence := buildTaskFence(t.Store)
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	fence := buildTaskFence(t.Store, s.m.Assets(), taskID)
 	writeJSON(w, 200, map[string]any{
 		"authorizations": fenceAuthzDTOs(rows),
 		"fence_active":   fence != nil && fence.Active(),

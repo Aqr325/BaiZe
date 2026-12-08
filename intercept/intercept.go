@@ -791,6 +791,16 @@ func (i *Interceptor) Log(ctx context.Context, convID int64, dec Decision, toolN
 // page shows it and the sidebar badge lights up. The worker thread blocks just
 // like in a chat session — the user must visit the approvals page to unblock it.
 func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision, toolName string, input []byte) bool {
+	// 后台任务（convID==0）走无人值守路径：没有用户在场点击审批。
+	// 约束宿主强制（deny 约束一刀切转人工）等路径构造的 Decision 未显式
+	// 启用超时，旧行为会无限等待到任务 deadline，表现为"worker 卡死"。
+	// 这里复用系统已有的 Judge 审批超时配置做兜底（默认 300s / deny），
+	// 聊天会话（convID!=0）保持"等人点击"原语义不变。
+	if convID == 0 && !dec.TimeoutEnabled {
+		dec.TimeoutEnabled = true
+		dec.TimeoutSeconds = i.getSettingInt(settingJudgeAskTimeoutSecs, defaultJudgeAskTimeoutSecs)
+		dec.TimeoutAction = i.getSettingChoice(settingJudgeAskTimeoutAction, defaultJudgeAskTimeoutAction, "allow", "deny")
+	}
 	ruleID := dec.RuleID
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)
