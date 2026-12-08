@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ const (
 	SourceNVD  Source = "nvd"
 	SourceKEV  Source = "kev"
 	SourceGHSA Source = "ghsa"
+	SourcePoC  Source = "poc"
 )
 
 // Config 是拉取器配置。
@@ -53,6 +55,12 @@ type Config struct {
 	Now func() time.Time
 	// Sleep 为空用 time.Sleep（NVD 分页限速；测试可注入 no-op）。
 	Sleep func(time.Duration)
+	// APIKey 是 NVD 2.0 API key（可选，官方 5 req/30s → 50 req/30s）。
+	APIKey string
+	// GitHubToken 是 GitHub token（可选，GHSA/PoC 匿名 60 req/hr → 5000 req/hr）。
+	GitHubToken string
+	// Proxy 是同步代理地址（如 http://proxy.example:3128）；空=直连。
+	Proxy string
 }
 
 // Fetcher 拉取并入库一个源。
@@ -67,8 +75,27 @@ func New(store *db.DB, cfg Config) *Fetcher {
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: defaultTimeout}
+		if cfg.Proxy != "" {
+			// 同步专用代理（对标破军「同步专用代理」）：拉取走代理，避免外联被
+			// 宿主出口策略挡或暴露真实出口 IP。
+			client = &http.Client{
+				Timeout: defaultTimeout,
+				Transport: &http.Transport{
+					Proxy: http.ProxyURL(mustProxyURL(cfg.Proxy)),
+				},
+			}
+		}
 	}
 	return &Fetcher{cfg: cfg, client: client, store: store}
+}
+
+// mustProxyURL 解析代理地址；解析失败时返回 nil（直连，宁可不代理也不崩溃）。
+func mustProxyURL(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	return u
 }
 
 // Result 是一次拉取的统计。
@@ -96,14 +123,25 @@ func (f *Fetcher) sleep(d time.Duration) {
 	time.Sleep(d)
 }
 
-// getJSON 发 GET 请求并解析 JSON，响应体有界。
-func (f *Fetcher) getJSON(ctx context.Context, url string, out any) error {
+// getJSON 发 GET 请求并解析 JSON，响应体有界。按 source 附加鉴权 header：
+// NVD 用 apiKey；GitHub（GHSA/PoC）用 Bearer token。
+func (f *Fetcher) getJSON(ctx context.Context, url string, source Source, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "BaiZe-vulnfeed/1.0")
+	switch source {
+	case SourceNVD:
+		if f.cfg.APIKey != "" {
+			req.Header.Set("apiKey", f.cfg.APIKey)
+		}
+	case SourceGHSA, SourcePoC:
+		if f.cfg.GitHubToken != "" {
+			req.Header.Set("Authorization", "Bearer "+f.cfg.GitHubToken)
+		}
+	}
 	resp, err := f.client.Do(req)
 	if err != nil {
 		return err
@@ -210,7 +248,7 @@ func (f *Fetcher) FetchNVD(ctx context.Context, start, end string) (*Result, err
 			f.sleep(nvdMinInterval)
 		}
 		var resp nvdResp
-		if err := f.getJSON(ctx, url, &resp); err != nil {
+		if err := f.getJSON(ctx, url, SourceNVD, &resp); err != nil {
 			return res, err
 		}
 		if len(resp.Vulnerabilities) == 0 {
@@ -274,7 +312,7 @@ func (f *Fetcher) FetchKEV(ctx context.Context) (*Result, error) {
 	res := &Result{Source: SourceKEV}
 	const url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 	var resp kevResp
-	if err := f.getJSON(ctx, url, &resp); err != nil {
+	if err := f.getJSON(ctx, url, SourceKEV, &resp); err != nil {
 		return res, err
 	}
 	for _, v := range resp.Vulnerabilities {
@@ -320,7 +358,7 @@ func (f *Fetcher) FetchGHSA(ctx context.Context) (*Result, error) {
 	for res.Fetched < limit && page <= 10 { // 最多 10 页，防匿名限流打爆
 		url := fmt.Sprintf("https://api.github.com/advisories?per_page=%d&page=%d&sort=published&direction=desc", ghsaPageSize, page)
 		var resp ghsaResp
-		if err := f.getJSON(ctx, url, &resp); err != nil {
+		if err := f.getJSON(ctx, url, SourceGHSA, &resp); err != nil {
 			return res, err
 		}
 		if len(resp) == 0 {

@@ -52,8 +52,9 @@ func (sc *Scheduler) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			keepalive("scheduler", func() {
-				sc.s.pruneLogsTick(time.Now()) // server_logs 保留策略（每小时一次）
-				sc.s.reconcileConcurrency()    // 并发上限:有空位就把排队任务补位启动
+				sc.s.pruneLogsTick(time.Now())               // server_logs 保留策略（每小时一次）
+				sc.s.vulnIntelTick(time.Now(), sc.startedAt) // 漏洞情报定时同步（按配置周期）
+				sc.s.reconcileConcurrency()                  // 并发上限:有空位就把排队任务补位启动
 				sc.step()
 			})
 		}

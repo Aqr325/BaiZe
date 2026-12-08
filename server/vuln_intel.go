@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/vulnfeed"
@@ -42,7 +45,8 @@ type vulnIntelSyncReq struct {
 
 // vulnIntelSyncHandler 手动拉取漏洞情报并幂等入库（POST /api/vuln-intel/sync）。
 // 这是显式外联操作：只在管理员主动调用时发请求，不做后台定时、不自动外联；
-// 拉取失败按源回告，已成功的源不回滚（Upsert 幂等）。
+// 拉取失败按源回告，已成功的源不回滚（Upsert 幂等）。source 扩展支持 epss/poc，
+// 二者受配置开关门控（EpssDaily/AggregatePoC）；同步用当前配置的 key/代理/单轮上限。
 func (s *Server) vulnIntelSyncHandler(w http.ResponseWriter, r *http.Request) {
 	// 先校验参数（坏请求不该报 503），再查存储。
 	var req vulnIntelSyncReq
@@ -55,9 +59,9 @@ func (s *Server) vulnIntelSyncHandler(w http.ResponseWriter, r *http.Request) {
 		source = "all"
 	}
 	switch source {
-	case "all", "nvd", "kev", "ghsa":
+	case "all", "nvd", "kev", "ghsa", "epss", "poc":
 	default:
-		writeErr(w, http.StatusBadRequest, "source 只能是 all/nvd/kev/ghsa")
+		writeErr(w, http.StatusBadRequest, "source 只能是 all/nvd/kev/ghsa/epss/poc")
 		return
 	}
 	if req.Days == 0 {
@@ -71,11 +75,19 @@ func (s *Server) vulnIntelSyncHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "存储未就绪")
 		return
 	}
-	fetcher := vulnfeed.New(s.m.pg, vulnfeed.Config{})
+	cfg := s.getVulnIntelConfig()
+	fc := cfg.buildVulnFeedConfig()
+	ctx := r.Context()
+	if cfg.RunLimitMins > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(cfg.RunLimitMins)*time.Minute)
+		defer cancel()
+	}
+	fetcher := vulnfeed.New(s.m.pg, fc)
 	start, end := vulnfeed.RecentWindow(req.Days)
-	results := make([]*vulnfeed.Result, 0, 3)
+	results := make([]*vulnfeed.Result, 0, 6)
 	if source == "all" || source == "nvd" {
-		res, err := fetcher.FetchNVD(r.Context(), start, end)
+		res, err := fetcher.FetchNVD(ctx, start, end)
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "NVD 拉取失败: "+err.Error())
 			return
@@ -83,7 +95,7 @@ func (s *Server) vulnIntelSyncHandler(w http.ResponseWriter, r *http.Request) {
 		results = append(results, res)
 	}
 	if source == "all" || source == "kev" {
-		res, err := fetcher.FetchKEV(r.Context())
+		res, err := fetcher.FetchKEV(ctx)
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "KEV 拉取失败: "+err.Error())
 			return
@@ -91,12 +103,52 @@ func (s *Server) vulnIntelSyncHandler(w http.ResponseWriter, r *http.Request) {
 		results = append(results, res)
 	}
 	if source == "all" || source == "ghsa" {
-		res, err := fetcher.FetchGHSA(r.Context())
+		res, err := fetcher.FetchGHSA(ctx)
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "GHSA 拉取失败: "+err.Error())
 			return
 		}
 		results = append(results, res)
+	}
+	if source == "all" || source == "epss" {
+		if !cfg.EpssDaily {
+			if source == "epss" {
+				writeErr(w, http.StatusBadRequest, "EPSS 每日评分未在配置中开启")
+				return
+			}
+		} else if res, err := fetcher.FetchEPSS(ctx); err != nil {
+			if source == "epss" {
+				writeErr(w, http.StatusBadGateway, "EPSS 拉取失败: "+err.Error())
+				return
+			}
+			log.Printf("[vuln-intel] epss: %v", err)
+		} else {
+			results = append(results, res)
+		}
+	}
+	if source == "all" || source == "poc" {
+		if !cfg.AggregatePoC {
+			if source == "poc" {
+				writeErr(w, http.StatusBadRequest, "PoC 聚合未在配置中开启")
+				return
+			}
+		} else {
+			cves, cerr := s.m.pg.RecentVulnIntelCVEs(ctx, req.Days, 200)
+			if cerr != nil {
+				if source == "poc" {
+					writeErr(w, http.StatusInternalServerError, "读取候选 CVE 失败: "+cerr.Error())
+					return
+				}
+			} else if res, err := fetcher.FetchPoC(ctx, cves); err != nil {
+				if source == "poc" {
+					writeErr(w, http.StatusBadGateway, "PoC 聚合失败: "+err.Error())
+					return
+				}
+				log.Printf("[vuln-intel] poc: %v", err)
+			} else {
+				results = append(results, res)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"source": source, "days": req.Days, "results": results})
 }
