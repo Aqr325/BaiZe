@@ -1164,7 +1164,7 @@ func unixNanoOrZero(t *time.Time) int64 {
 	return t.UnixNano()
 }
 
-func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor) *Task {
+func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor, assets *pgdb.AssetStore) *Task {
 	g := guard.NewWithInterceptor(ic)
 	// skill 正文拦截（供应链安全审计 §2.1）：把 skill 正文对用户 deny 规则跑一遍，
 	// 正文有毒就不让进 agent 上下文。未注册（无 skillDir）时探针为 nil，回落纯 tool-call 边界。
@@ -1190,7 +1190,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		// Fence（允许清单+越界授权）：由结构化约束（match+pattern 非空）构建的
 		// 硬边界。live loader——每次工具调用现读约束重建，运行时增删即时生效。
 		// 无结构化 allow 规则时 Fence 不激活，回落上面的 deny 清单升级行为。
-		g.SetFenceLoader(func() *guard.Fence { return buildTaskFence(store) })
+		g.SetFenceLoader(func() *guard.Fence { return buildTaskFence(store, assets, pt.ID) })
 	}
 	// 动作分级门禁（§5/§7.2）：爆炸半径预算 + 死循环检测。独立安全层，不论 Fence
 	// 是否激活都对高危动作生效——A4 恒拒、A3/A2 额度耗尽即停、同指纹循环熔断。
@@ -1274,7 +1274,7 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	if err != nil {
 		return nil, err
 	}
-	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.assets)
 	m.mu.Lock()
 	m.tasks[t.ID] = t
 	m.active = t.ID
@@ -1473,7 +1473,7 @@ func (m *Manager) LoadExisting() []*Task {
 		if _, ok := m.tasks[id]; ok {
 			continue
 		}
-		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.assets)
 		m.tasks[id] = t
 		loaded = append(loaded, t)
 	}

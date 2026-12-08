@@ -695,6 +695,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.listFindings(),
 		// 漏洞库：指纹→用例→已利用 CVE，先查库再动手（离线分类法 + 实时情报）。
 		t.knowledgeLookup(), t.vulnLookup(),
+		// http_request：进程内 HTTP 客户端（不 spawn 子进程）。当宿主沙箱拦截
+		// 所有派生进程导致 Bash+curl 全灭（exit code 5）时，改用本工具发请求。
+		t.httpRequest(),
 		t.addFinding(), t.recordFact(), t.recordIntelligence(),
 		// asset management (handlers guard nil store internally)。
 		// add_company_scope 不给 worker：定义企业资产范围属规划/主控/Auto 的职责，worker 只执行探索。
@@ -717,6 +720,7 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 	return []actool.CoreTool{
 		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
 		t.knowledgeLookup(), t.vulnLookup(), // 人工追问也能直接查漏洞库
+		t.httpRequest(),  // 进程内 HTTP（Bash 被宿主沙箱拦截时的兜底通道）
 		t.expandDigest(), // cold-digest §6.1
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.addHint(), t.addIntent(),
 		// steer_work：人可对某条正在运行的意图(work)实时注入纠偏指令（不打断、不丢进展）。

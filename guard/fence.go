@@ -254,10 +254,21 @@ type callSurface struct {
 }
 
 func (c callSurface) command() string {
-	if c.tool != "Bash" && c.tool != "shell_open" && c.tool != "shell_send" {
+	if len(c.input) == 0 {
 		return ""
 	}
-	if len(c.input) == 0 {
+	// http_request 是进程内 HTTP 客户端工具（无 shell 子进程）。把它的 url
+	// 作为"命令面"喂给 hosts()/ports()，让 Task Scope 的 host/port allow 规则
+	// 能判定它是否越界——否则其 url 不落到任何声明表面，会被保守判越界转人工。
+	if c.tool == "http_request" {
+		var in struct {
+			URL string `json:"url"`
+		}
+		if json.Unmarshal(c.input, &in) == nil && in.URL != "" {
+			return in.URL
+		}
+	}
+	if c.tool != "Bash" && c.tool != "shell_open" && c.tool != "shell_send" {
 		return ""
 	}
 	var in struct {

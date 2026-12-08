@@ -208,6 +208,14 @@ func sensitiveEnvMask() []string {
 	return []string{
 		"ARTEX_PG_DSN=", "ARTEX_MASTER_KEY=", // platform DB DSN + secret-encryption master key
 		"ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", // LLM provider keys read by agent/provider.go
+		// 清掉宿主继承的代理变量：Windows 宿主常设 HTTP_PROXY=http://127.0.0.1:<port>
+		// （本地抓包/代理工具），SandboxBash 子进程继承后，对 loopback 靶机
+		// （127.0.0.1:8099 等）的 curl/wget 会全数走这个代理 → exit 5 / 连接失败。
+		// os/exec 按 key 去重保留 last，本 mask 追加在 os.Environ() 之后，
+		// 故 "KEY=" 空值即覆盖继承值；proxyEnv 若配了出口代理会在其后追加真值。
+		"HTTP_PROXY=", "HTTPS_PROXY=", "http_proxy=", "https_proxy=",
+		"ALL_PROXY=", "all_proxy=", "FTP_PROXY=", "ftp_proxy=",
+		"NO_PROXY=", "no_proxy=",
 	}
 }
 
@@ -237,6 +245,10 @@ func proxyEnv(proxyAddr, caCert string) []string {
 		"HTTP_PROXY="+proxyAddr, "HTTPS_PROXY="+proxyAddr,
 		"http_proxy="+proxyAddr, "https_proxy="+proxyAddr,
 		"ALL_PROXY="+proxyAddr, "all_proxy="+proxyAddr, // socks5 egress: curl reads only this
+		// loopback 目标（本地靶机/本地服务）必须直连：授权 CTF/渗透任务常在
+		// 127.0.0.1:<port> 起靶机，若也走出口代理会被代理吞掉或拒连（curl exit 5）。
+		// NO_PROXY 放最后覆盖 mask 里的空值，仅豁免本地回环，不影响外网的记录代理。
+		"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1",
 		"NODE_USE_ENV_PROXY=1", // Node 24+: honor HTTP(S)_PROXY in built-in fetch/http
 	)
 	if caCert != "" {
