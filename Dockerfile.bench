@@ -7,7 +7,7 @@
 # 构建前需先准备二进制（同主 Dockerfile）：
 #   cd web && npm run build:static && cd ..
 #   cp -r web/out server/webui/dist
-#   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/artex ./cmd/artex
+#   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/artex ./cmd/baize
 #
 # 构建 + 导出：
 #   docker build -f Dockerfile.bench -t baize-tsecbench:latest .

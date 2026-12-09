@@ -84,6 +84,7 @@ func (s *Server) getVulnIntelConfig() vulnIntelConfig {
 		return def
 	}
 	mergeVulnIntelConfig(&c, def)
+	clampVulnIntelConfig(&c)
 	return c
 }
 
