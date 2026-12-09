@@ -44,16 +44,13 @@
 |---|---|---|
 | **源码编译** | ✅ 已实测 | `go build ./cmd/baize`，v0.3.58 实测跑通 |
 | **Release 二进制** | ✅ 已实测 | `baize` / `baize.exe` 可独立启动 |
-| **Docker Compose** | ⚠️ 当前损坏 | `build.sh`（Docker 构建路径）仍指向 `./cmd/artex`（空目录） |
-| **一键脚本 `install.sh`** | ⚠️ 当前损坏 | 同上，仍编译 `./cmd/artex` |
+| **Docker Compose** | ✅ 已修复 | `build.sh` 已指向 `./cmd/baize`（本机未跑 Docker 实测） |
+| **一键脚本 `install.sh`** | ✅ 已修复 | Linux/macOS 一键；①全 Docker ②本地编译两条路，产物 `./baize` |
+| **一键脚本 `install.bat`** | ✅ 新增 | Windows 双击；UAC 提权 → `install.ps1` 找二进制/建库/写配置/起服务/健康自检 |
 
-> ⚠️ **fork 遗留问题**：入口已从 `cmd/artex` 重命名为 `cmd/baize`，但 `build.sh` / `install.sh` / `update.sh` / `start.sh` / `start.bat` 未同步改名。一行修复：
+> **fork 遗留问题已修（v0.3.58）**：入口从 `cmd/artex` 改为 `cmd/baize` 后，`install.sh` / `update.sh` / `start.sh` / `start.bat` 的**产物名与查找名**已同步为 `baize`。
 >
-> ```bash
-> sed -i 's#cmd/artex#cmd/baize#g' build.sh install.sh update.sh
-> sed -i 's/-o artex/-o baize/g; s#./artex#./baize#g' install.sh update.sh start.sh
-> sed -i 's/artex.exe/baize.exe/g' start.bat
-> ```
+> ⚠️ 不要再对这几个脚本做通杀 `artex`→`baize` 的 `sed`：`docker-compose.yml` 里的服务名仍是 `artex` / `artex-runner` / `artex-worker` / `artex-egress-proxy`，脚本里引用这些服务名的行必须原样保留，否则会打断 Docker 部署。
 
 ### 方式一：源码编译（推荐 · 已实测）
 
@@ -76,7 +73,7 @@ cp config.example.json config.json   # 填好 database 连接
 ./baize -addr 127.0.0.1:8787 -proxy ""     # → http://127.0.0.1:8787
 ```
 
-> ⚠️ **请用 `-addr` / `-proxy` 直跑二进制**，不要依赖 zip 里的 `start.sh` / `start.bat`——它们仍查找 `artex` / `artex.exe`，与本分支的 `baize` 产物名不符。
+> ✅ **`start.sh` / `start.bat` 已改回 `baize` / `baize.exe`，可以直接用**（它们带异常退出的自动重启循环，生产环境推荐）。产物名与 `./cmd/baize` 入口现已一致。
 
 ### 方式三：Docker Compose（⚠️ 先修 §方式零 的改名）
 
@@ -88,14 +85,29 @@ docker compose up -d          # → http://localhost:8787
 
 镜像含常用工具（ripgrep/curl/vim/npm/nmap…），`./skills` 与 `./data` 绑定挂载持久化，支持 `linux/amd64` 与 `linux/arm64`。**注意**：Docker 部署是唯一的**非特权执行者隔离**支持路径（`-exec-uid/-exec-gid`），承载真实目标的部署应优先选它。
 
-### 方式四：一键安装脚本（⚠️ 当前损坏，待改名修复）
+### 方式四：一键安装脚本（✅ 已修复）
+
+**Linux / macOS**
 
 ```bash
 git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
-./install.sh        # ⚠️ 当前会报 no Go files in ./cmd/artex
+./install.sh        # ① 全部 Docker  ② 本地编译运行
 ```
 
-脚本检测/自动装 Docker，让你选 **① 全部 Docker** 或 **② 本地编译运行**；修复改名后行为同上。
+选 ② 时会自动：探测 PostgreSQL → 建库 → 生成 `config.json`（0600）→ `npm run build:static` → 同步 `web/out` 到 `server/webui/dist` → `go build -tags embedui -o baize ./cmd/baize` → 启动。
+
+**Windows**
+
+双击 **`install.bat`**（请求 UAC）。它调用 `install.ps1`：
+
+1. 依次在 `.\`、`dist\windows\`、`dist\amd64\`、`dist\` 下找最新的 `baize*.exe`，跳过 `.bad-*` / `.pre-*` 回滚残留；
+2. 二进制 < 10MB 直接拒绝安装（多半是坏的产物），< 30MB 提示"未内嵌前端，打开是白屏"；
+3. 复用已有 `config.json`（**绝不覆盖**），否则提示输入 DSN 并自动 `CREATE DATABASE`；
+4. 生成的 `config.json` 用 ACL 收敛到当前用户；
+5. 有 `start.bat` 就借它起（带异常退出的自动重启循环），否则直接后台拉起；
+6. 轮询 `http://127.0.0.1:8787/healthz` 最多 30 秒，拿到任意 HTTP 响应（含 401）即判为服务已起。
+
+可选开关：`install.bat -Autostart`（写 Startup 快捷方式开机自启）、`-SkipDb`（不动 PostgreSQL）、`-Binary "C:\path\to\baize.exe"`。
 
 ### 关键运行参数
 
