@@ -228,14 +228,18 @@ Write-Host ''
 Write-Host '    Waiting for health endpoint ...'
 $ok = $false
 $code = 0
+# Probe /api/health (real Go backend route). Do NOT probe /healthz: that path does
+# not exist and the SPA fallback returns 200 for it, which would report success
+# even when the backend is down.
 for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Seconds 1
   try {
-    $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/healthz' -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+    $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/health' -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
     $code = [int]$r.StatusCode
   } catch {
-    # A non-2xx status (e.g. 401) still PROVES the server is up. Invoke-WebRequest
-    # throws for those, so read the status off the exception.
+    # A non-2xx status (e.g. 401 from the Basic Auth gate) still PROVES the backend
+    # is serving. Invoke-WebRequest throws for those, so read the status off the
+    # exception.
     $resp = $_.Exception.Response
     if (-not $resp) { continue }
     $code = [int]$resp.StatusCode
@@ -250,7 +254,7 @@ if ($ok) {
   Write-Host '  INSTALL OK' -ForegroundColor Green
   Write-Host '================================' -ForegroundColor Green
   Write-Host "  URL    : http://127.0.0.1:8787"
-  Write-Host "  Health : /healthz responded HTTP $code"
+  Write-Host "  Health : /api/health responded HTTP $code"
   Write-Host '  First run opens /setup - use the setup token printed in the console log.'
   Write-Host '  Admin username: ARTEX'
 } else {
