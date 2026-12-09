@@ -75,7 +75,7 @@ cp config.example.json config.json   # 填好 database 连接
 
 > ✅ **`start.sh` / `start.bat` 已改回 `baize` / `baize.exe`，可以直接用**（它们带异常退出的自动重启循环，生产环境推荐）。产物名与 `./cmd/baize` 入口现已一致。
 
-### 方式三：Docker Compose（⚠️ 先修 §方式零 的改名）
+### 方式三：Docker Compose（✅ 构建路径已指向 `./cmd/baize`）
 
 ```bash
 git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
