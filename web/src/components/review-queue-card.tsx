@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
 import type { Finding, FindingStatus } from "@/lib/types";
 
@@ -31,6 +32,7 @@ function debounceSort(a: Finding, b: Finding) {
 }
 
 export function ReviewQueueCard() {
+  const { ui } = useUITranslation();
   const [selfClaim, setSelfClaim] = React.useState<Finding[]>([]);
   const [selfTotal, setSelfTotal] = React.useState(0);
   const [fpTotal, setFpTotal] = React.useState(0);
@@ -190,31 +192,29 @@ export function ReviewQueueCard() {
       <CardHeader className="flex-row items-center justify-between">
         <CardTitle className="flex items-center gap-2 text-sm">
           <ShieldAlertIcon data-icon="inline-start" className="size-4" />
-          待人工复核队列
-        </CardTitle>
+          {ui("reviewqueue.title")}</CardTitle>
         <div className="flex items-center gap-2">
           <Badge variant="outline" title="模型仅自述、无独立验证证据的发现，按「待验证线索」对待">
-            自述待核 {selfTotal}
+            {ui("reviewqueue.selfClaim")}{selfTotal}
           </Badge>
           <Badge variant="outline" title="已人工定性的误报，其高频点即 review 重点">
-            误报 {fpTotal}
+            {ui("reviewqueue.falsePositive")}{fpTotal}
           </Badge>
         </div>
       </CardHeader>
       <CardContent>
         {loading ? (
-          <p className="text-sm text-muted-foreground">加载中…</p>
+          <p className="text-sm text-muted-foreground">{ui("reviewqueue.loading")}</p>
         ) : selfClaim.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            暂无待复核发现——所有发现均已有独立验证证据（remote_verified）或已定性。
-          </p>
+            {ui("reviewqueue.empty")}</p>
         ) : (
           <div className="space-y-2">
             {headline && (
               <div className="rounded-md border border-amber-300/60 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-500/40 dark:bg-amber-950/30">
                 <span className="flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300">
                   <FlameIcon data-icon="inline-start" className="size-3.5" />
-                  最该处理：{triageLabel(headline.triage_tier)}
+                  {ui("reviewqueue.topPriority")}{triageLabel(headline.triage_tier)}
                 </span>
                 <Link
                   href={`/function/findings/detail?id=${encodeURIComponent(headline.finding_id || headline.id)}`}
@@ -223,7 +223,7 @@ export function ReviewQueueCard() {
                   {headline.name || headline.vulnclass || headline.summary}
                 </Link>
                 <span className="mt-1 block text-muted-foreground">
-                  {harmLabel(headline.harm_primitive)} · 资产{" "}
+                  {harmLabel(headline.harm_primitive)} {ui("reviewqueue.asset")}{" "}
                   {headline.asset_tier ? `Tier ${headline.asset_tier.toUpperCase()}` : "Tier C"}
                 </span>
               </div>

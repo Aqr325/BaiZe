@@ -14,6 +14,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useTheme } from "next-themes";
 
+import { useUITranslation } from "@/i18n/use-ui-translation";
 import type { Activity, Agent, Finding, MCPServer, Task } from "@/lib/types";
 
 import AnimatedListImpl from "./animated-list";
@@ -83,6 +84,7 @@ export interface OverviewMotionProps {
 
 export default function OverviewMotion({ tasks, findings, agents, mcpServers, activity }: OverviewMotionProps) {
   const { resolvedTheme } = useTheme();
+  const { ui } = useUITranslation();
   const theme = resolvedTheme === "light" ? "light" : "dark";
 
   // ---- 实时指标 ----
@@ -99,37 +101,37 @@ export default function OverviewMotion({ tasks, findings, agents, mcpServers, ac
   // ---- MagicBento: 系统状态 bento ----
   const bentoItems = [
     {
-      title: "任务管控",
-      description: `${runningTasks} 运行中 · ${pausedTasks} 暂停 · ${tasks.length} 总任务`,
+      title: ui("overview.bento.tasks"),
+      description: ui("overview.bento.tasksDesc", { v0: runningTasks, v1: pausedTasks, v2: tasks.length }),
       visual: "dashboard",
       colSpan: 2,
       rowSpan: 2,
     },
     {
-      title: "发现分析",
-      description: `${findings.length} 条发现 · ${highSeverity} 高危`,
+      title: ui("overview.bento.findings"),
+      description: ui("overview.bento.findingsDesc", { v0: findings.length, v1: highSeverity }),
       visual: "analytics",
     },
     {
-      title: "Agent 协同",
-      description: `${enabledAgents}/${agents.length} 在线`,
+      title: ui("overview.bento.agents"),
+      description: ui("overview.bento.agentsDesc", { v0: enabledAgents, v1: agents.length }),
       visual: "collaboration",
     },
     {
-      title: "自动化",
-      description: `${enabledMcp} MCP · ${mcpTools} 工具`,
+      title: ui("overview.bento.automation"),
+      description: ui("overview.bento.automationDesc", { v0: enabledMcp, v1: mcpTools }),
       visual: "automation",
       colSpan: 2,
       rowSpan: 2,
     },
     {
-      title: "集成接入",
-      description: `${mcpServers.length} 个服务`,
+      title: ui("overview.bento.integration"),
+      description: ui("overview.bento.integrationDesc", { v0: mcpServers.length }),
       visual: "integration",
     },
     {
-      title: "安全防护",
-      description: `${highSeverity} 项需关注`,
+      title: ui("overview.bento.security"),
+      description: ui("overview.bento.securityDesc", { v0: highSeverity }),
       visual: "security",
     },
   ];
@@ -146,7 +148,7 @@ export default function OverviewMotion({ tasks, findings, agents, mcpServers, ac
     <div className="flex flex-col gap-4">
       {/* MagicBento 系统总览 */}
       <div>
-        <div className="mb-2 text-[10px] font-medium text-muted-foreground">系统状态总览</div>
+        <div className="mb-2 text-[10px] font-medium text-muted-foreground">{ui("overview.statusTitle")}</div>
         <MagicBento
           items={bentoItems}
           columns={4}
@@ -161,7 +163,7 @@ export default function OverviewMotion({ tasks, findings, agents, mcpServers, ac
       {/* AnimatedList 最近动态 */}
       {listItems.length > 0 && (
         <div>
-          <div className="mb-2 text-[10px] font-medium text-muted-foreground">最近动态</div>
+          <div className="mb-2 text-[10px] font-medium text-muted-foreground">{ui("overview.recentActivity")}</div>
           <div className="flex justify-center">
             <AnimatedList
               items={listItems}

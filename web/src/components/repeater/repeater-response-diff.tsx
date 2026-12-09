@@ -153,7 +153,7 @@ export function RepeaterResponseDiffDialog({
                   <Badge variant="outline" className="border-rose-300/60 text-rose-700">
                     -{removed}
                   </Badge>
-                  <span className="text-muted-foreground">{same} 行相同</span>
+                  <span className="text-muted-foreground">{same} {ui("repeater.diff.sameLines")}</span>
                 </div>
                 <div className="max-h-[45vh] min-h-0 flex-1 overflow-auto rounded-md border font-mono text-[11px] leading-5">
                   {diff.map((line, idx) => (
