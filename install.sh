@@ -353,15 +353,15 @@ JSON
     ( cd web && npm ci --ignore-scripts && npm run build:static )
     rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
     info "compiling embedded single binary..."
-    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o artex ./cmd/baize
+    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o baize ./cmd/baize
   else
     warn "npm not detected: building a backend WITHOUT the embedded frontend (run npm run dev separately for the frontend)"
-    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o artex ./cmd/baize
+    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o baize ./cmd/baize
   fi
-  ok "build complete → ./artex"
+  ok "build complete → ./baize"
 
   info "starting... (Ctrl-C to exit)"
-  ./artex
+  ./baize
 }
 
 echo "=============================="
