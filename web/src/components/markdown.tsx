@@ -178,6 +178,55 @@ function AuthenticatedImage({ src, alt, ...props }: React.ImgHTMLAttributes<HTML
   );
 }
 
+// Report/LLM text is untrusted: an <img> in it makes the operator's browser
+// fetch the URL immediately, leaking IP/Referer to whoever wrote the markdown.
+// Only same-origin /api/ and /uploads/ paths may become <img>; everything else
+// is degraded to a plain link. Exported for the behaviour test.
+const IMAGE_URL_DUMMY_ORIGIN = "http://localhost.invalid";
+
+export function sameOriginImageSrc(
+  src: string | undefined,
+  origin?: string,
+): string | undefined {
+  if (typeof src !== "string" || src.length === 0) return undefined;
+  // Backslashes are treated as slashes by browsers, and control chars can be
+  // stripped silently — both are classic same-origin confusion tricks.
+  if (/[\u0000-\u001f\u007f\\]/.test(src)) return undefined;
+
+  const isRelative = src.startsWith("/") && !src.startsWith("//");
+  if (!isRelative && !origin) return undefined;
+
+  let url: URL;
+  let page: URL | undefined;
+  try {
+    url = new URL(src, origin || IMAGE_URL_DUMMY_ORIGIN);
+    if (origin) page = new URL(origin);
+  } catch {
+    return undefined;
+  }
+  // user:pass@host can masquerade as the page origin.
+  if (url.username || url.password) return undefined;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  if (page ? url.origin !== page.origin : url.origin !== IMAGE_URL_DUMMY_ORIGIN) return undefined;
+
+  // URL() normalises literal ".." but leaves percent-encoded dots alone, so
+  // decode once and reject traversal / backslashes after decoding.
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url.pathname);
+  } catch {
+    return undefined;
+  }
+  if (decoded.includes("\\") || decoded.split("/").includes("..")) return undefined;
+  if (!decoded.startsWith("/api/") && !decoded.startsWith("/uploads/")) return undefined;
+
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function pageOrigin(): string | undefined {
+  return typeof window === "undefined" ? undefined : window.location.origin;
+}
+
 // Tailwind-styled element overrides (no typography plugin in this project, so we
 // style each element). `node` is stripped — it's not a valid DOM attribute.
 const components = (ui: UITranslate): Components => ({
@@ -193,12 +242,34 @@ const components = (ui: UITranslate): Components => ({
     <a className="text-primary underline underline-offset-2" target="_blank" rel="noreferrer" {...p} />
   ),
   img: ({ node, src, alt, ...p }) => {
-    const resolvedSrc =
-      typeof src === "string" && src.startsWith("workspace://")
-        ? `/api/workspace/preview?path=${encodeURIComponent(src.slice("workspace://".length))}`
-        : typeof src === "string" && src.startsWith("findings/screenshots/")
-          ? `/api/workspace/preview?path=${encodeURIComponent(src)}`
-          : src;
+    let resolvedSrc: string | undefined;
+    if (typeof src === "string" && src.startsWith("workspace://")) {
+      resolvedSrc = `/api/workspace/preview?path=${encodeURIComponent(src.slice("workspace://".length))}`;
+    } else if (typeof src === "string" && src.startsWith("findings/screenshots/")) {
+      resolvedSrc = `/api/workspace/preview?path=${encodeURIComponent(src)}`;
+    } else {
+      resolvedSrc = sameOriginImageSrc(typeof src === "string" ? src : undefined, pageOrigin());
+    }
+
+    if (!resolvedSrc) {
+      // Never render an <img> for untrusted URLs — show a clickable link instead
+      // so nothing is fetched until the operator deliberately opens it.
+      const href = typeof src === "string" ? src : "";
+      return (
+        <span className="my-2 inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-1 text-xs">
+          <a
+            className="text-primary underline underline-offset-2"
+            href={href}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            {alt || ui("screen.9ed32db8d64833")}
+          </a>
+          <span className="break-all text-muted-foreground">{href}</span>
+        </span>
+      );
+    }
+
     return (
       <AuthenticatedImage
         {...p}
