@@ -112,7 +112,7 @@ func TestNoResultCheckpointAndRevival(t *testing.T) {
 				t.Fatalf("missing durable check: %+v, %v", stored, err)
 			}
 			// Reloading a checked task must preserve the one-shot decision.
-			reloaded := taskFromPG(stored, task.Store, nil)
+			reloaded := taskFromPG(stored, task.Store, nil, nil)
 			if again, err := e.checkNoResultCheckpoint(reloaded); err != nil || again {
 				t.Fatalf("rechecked: %v, %v", again, err)
 			}
@@ -189,7 +189,7 @@ func TestNoResultCoordinatorStopsAndReleasesMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task = taskFromPG(stored, task.Store, nil)
+	task = taskFromPG(stored, task.Store, nil, nil)
 	m.mu.Lock()
 	m.tasks[task.ID] = task
 	m.mu.Unlock()
