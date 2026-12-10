@@ -14,6 +14,7 @@ package agent
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,6 +28,13 @@ import (
 
 // TestSandboxBashChildTreeKilled 超时即杀后，job 内的孙进程也被终止（无逃逸）。
 func TestSandboxBashChildTreeKilled(t *testing.T) {
+	// Windows 宿主可能启用 Application Control（WDAC/AppLocker），按策略拦截
+	// powershell.exe（常见于企业/加固环境，报 "Access to %1 has been restricted
+	// by your Administrator by policy rule %2"）。本测试依赖 powershell 能起子进程，
+	// 被拦时跳过——这是环境性不可用，不是 job 隔离缺陷。
+	if err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "exit 0").Run(); err != nil {
+		t.Skipf("powershell.exe 不可执行（Application Control 策略？）：%v", err)
+	}
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	// powershell 主进程 spawn 长命孙进程（ping 30s）并记录其 pid 后立即返回。
