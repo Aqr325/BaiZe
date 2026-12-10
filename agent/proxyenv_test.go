@@ -12,9 +12,15 @@ func TestProxyEnvEmptyBlanksSecretsNoEgress(t *testing.T) {
 	if len(env) == 0 {
 		t.Fatal("proxyEnv(\"\", \"\") returned empty — secrets would leak to Bash")
 	}
-	for _, e := range env {
-		if strings.HasPrefix(e, "HTTP_PROXY=") || strings.HasPrefix(e, "SSL_CERT_FILE=") {
-			t.Errorf("no-proxy path must not set egress/CA vars, got %q", e)
+	// No-proxy path must not CONFIGURE any egress/CA value. The empty "KEY="
+	// entries in the mask are deliberate overrides that blank host-inherited
+	// proxy vars (worker.go sensitiveEnvMask) — they must remain, but stay empty.
+	for _, k := range []string{
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY",
+		"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+	} {
+		if hasEnvValue(env, k) {
+			t.Errorf("no-proxy path set non-empty %s: %v", k, env)
 		}
 	}
 	for _, k := range []string{"ARTEX_PG_DSN", "ARTEX_MASTER_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
