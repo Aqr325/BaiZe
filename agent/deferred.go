@@ -19,7 +19,13 @@ func deferredSystem(sysText string, def DeferredInfo) (system []string, boundary
 	sysText += def.FindingGuidance + def.CaseGuidance + def.IntelligenceGuidance
 	block := actool.RenderDeferredToolsBlock(def.GlobalNames)
 	if block == "" {
-		return []string{sysText}, 0
+		// No deferred-tools block to append, but the system prompt is still
+		// session-stable: cache it as a single block so the provider can serve it
+		// from prompt cache on every subsequent turn (design doc §2.1). boundary
+		// >= len(system) → the whole prompt is cached. Prompt caching is
+		// content-addressed, so a prefix change is only ever a cache miss (fresh
+		// content), never stale data — caching here is always safe.
+		return []string{sysText}, 1
 	}
 	system = []string{sysText, block}
 	boundary = len(system) // b >= len → whole system prompt cached (SDK guard)
