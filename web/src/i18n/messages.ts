@@ -100,6 +100,7 @@ export const messages = {
   "nav.tasks": ["任务", "Tasks"],
   "nav.schedules": ["计划任务", "Schedules"],
   "nav.findings": ["发现", "Findings"],
+  "nav.vuln-intel": ["漏洞情报", "Vulnerability intelligence"],
   "nav.traffic": ["流量", "Traffic"],
   "nav.repeater": ["请求重发", "Repeater"],
   "nav.commands": ["工具执行", "Tool executions"],
