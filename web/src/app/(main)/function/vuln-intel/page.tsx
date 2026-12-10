@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   Bug,
   Database,
+  ExternalLink,
   FileCode2,
   Gauge,
   PlugZap,
@@ -216,7 +217,18 @@ export default function VulnIntelPage() {
               onChange={(e) => setCfg("interval_mins", Number(e.target.value) || 360)} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="nvdkey">{ui("vulnintel.nvdKey")}</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="nvdkey">{ui("vulnintel.nvdKey")}</Label>
+              <a
+                href="https://nvd.nist.gov/developers/request-an-api-key"
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-primary hover:underline"
+              >
+                {ui("vulnintel.nvdKeyLink")}
+                <ExternalLink className="size-3" />
+              </a>
+            </div>
             <Input id="nvdkey" type="password" placeholder={ui("vulnintel.notConfigured")}
               value={config.nvd_api_key} onChange={(e) => setCfg("nvd_api_key", e.target.value)} />
           </div>
