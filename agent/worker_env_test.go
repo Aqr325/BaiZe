@@ -14,6 +14,21 @@ func hasEnvEntry(env []string, key string) bool {
 	return false
 }
 
+// hasEnvValue reports whether env has a NON-EMPTY KEY=value entry (value != "").
+// Unlike hasEnvEntry — which treats a bare "KEY=" as present — this distinguishes
+// "we actually configured an egress proxy / CA" from "we merely blanked a
+// host-inherited variable". sensitiveEnvMask deliberately emits empty "KEY="
+// entries to override inherited host proxy vars, so tests that assert the
+// no-proxy path never *configures* egress must use this helper.
+func hasEnvValue(env []string, key string) bool {
+	for _, e := range env {
+		if len(e) > len(key)+1 && e[:len(key)] == key && e[len(key)] == '=' {
+			return true
+		}
+	}
+	return false
+}
+
 func envContains(env []string, want string) bool {
 	for _, e := range env {
 		if e == want {
@@ -92,9 +107,9 @@ func TestProxyEnvKeepsEgressAndCA(t *testing.T) {
 			t.Errorf("missing egress/CA entry %q", want)
 		}
 	}
-	// no proxy → no egress entries, but secrets still masked
+	// no proxy → no egress VALUES, but secrets still masked
 	bare := proxyEnv("", "")
-	if hasEnvEntry(bare, "HTTP_PROXY") {
+	if hasEnvValue(bare, "HTTP_PROXY") {
 		t.Error("no-proxy path unexpectedly set HTTP_PROXY")
 	}
 }

@@ -64,6 +64,10 @@ mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist
 CGO_ENABLED=0 go build -tags embedui -o baize ./cmd/baize
 ```
 
+> 💡 **本仓库自带 Go 工具链**：仓库内 `.toolchain/go/bin/go.exe`（Windows）。若裸机上 `go` 不在 PATH（未装或未配置），先
+> `export PATH="$PWD/.toolchain/go/bin:$PATH"`（Linux/macOS）或 `set PATH=%CD%\.toolchain\go\bin;%PATH%`（Windows），
+> 再执行上面的 `go build`，否则第一步就 `command not found`。
+
 ### 方式二：预编译二进制（Releases · 已实测）
 
 到 [Releases](https://github.com/Aqr325/BaiZe/releases) 下载对应平台产物（`baize` / `baize.exe`），直接运行：
