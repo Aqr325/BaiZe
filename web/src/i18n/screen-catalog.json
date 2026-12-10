@@ -3221,6 +3221,7 @@
   "vulnintel.proxy": ["同步专用代理（留空=直连）", "Dedicated sync proxy (blank = direct)"],
   "vulnintel.ghToken": ["GitHub Token（可选，PoC 聚合限速）", "GitHub Token (optional, lifts PoC rate limit)"],
   "vulnintel.nvdKey": ["NVD API Key（可选，提速限流）", "NVD API Key (optional, lifts rate limit)"],
+  "vulnintel.nvdKeyLink": ["获取 API Key", "Get API Key"],
   "vulnintel.interval": ["定时周期（分钟）", "Interval (minutes)"],
   "vulnintel.syncEverySuffix": ["分钟一轮，启动后约 90 秒跑第一轮", " minutes; the first round starts about 90 seconds after launch."],
   "vulnintel.syncEveryPrefix": ["定时同步每", "Scheduled sync runs every "],
