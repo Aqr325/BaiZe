@@ -52,6 +52,16 @@ func TestExplorationToolRefusesWithoutTask(t *testing.T) {
 // A panicking tool must degrade to a tool error: the run continues and the process
 // survives, instead of the supervisor restarting into the same crash on replay.
 func TestGuardPanicConvertsPanicToToolError(t *testing.T) {
+	// Isolate the global untrusted-marking switch. guardedTool.Call runs the
+	// ASI06 taint branch (checkToolArgTaint/recordTaintHits) whenever
+	// UntrustedMarkingEnabled reports true, which returns a taint refusal BEFORE
+	// reaching the panicking Run — the "nil map write" assertion would then fail
+	// spuriously. Pinning it off here makes this test deterministic regardless of
+	// what other tests in the package did to the global (e.g. TestGuardedToolCall*).
+	oldMark := UntrustedMarkingEnabled
+	UntrustedMarkingEnabled = nil
+	defer func() { UntrustedMarkingEnabled = oldMark }()
+
 	boom := actool.Build(actool.Spec{
 		Name: "boom",
 		Run: func(context.Context, json.RawMessage, *actool.ToolContext) (actool.Result, error) {
