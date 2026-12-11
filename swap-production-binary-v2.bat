@@ -41,7 +41,12 @@ echo       new binary installed.
 echo [3/6] Verify installed hash...
 for /f "tokens=1" %%H in ('certutil -hashfile baize.exe SHA256 ^| findstr /v "hash" ^| findstr /v "CertUtil"') do set "NEWHASH=%%H"
 echo       installed SHA256: !NEWHASH!
-echo       expected prefix : eae76d19f6ba56d526
+set "EXPECTED=unknown"
+for /f "tokens=1" %%E in (dist\windows\baize-v0.3.58.exe.sha256) do set "EXPECTED=%%E"
+echo       expected SHA256 : !EXPECTED!
+if /i not "!NEWHASH!"=="!EXPECTED!" (
+    echo [WARN] installed hash does NOT match dist manifest - investigate before use.
+)
 
 echo [4/6] Starting BAIZE service...
 baizesvc.exe start
