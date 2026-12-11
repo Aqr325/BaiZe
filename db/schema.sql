@@ -2072,6 +2072,11 @@ CREATE INDEX IF NOT EXISTS idx_payload_sessions_created ON payload_sessions(crea
 DO $task_playbooks$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'task_playbooks_v1') THEN
+        -- 老库升级兼容：flag 是后加的，旧版本（无 flag）可能已经种过 Playbook 系列。
+        -- 若库里已有 Playbook：开头的模板，说明是升级而非首次安装 —— 只补写 flag，
+        -- 跳过整批 INSERT，避免把用户此前删除/改名的模板重新插回来（破军语义）。
+        -- 旧版自建 CTF 模板名为「CTF 夺旗赛…」（无 Playbook：前缀），不会误触发本判断。
+        IF NOT EXISTS (SELECT 1 FROM task_templates WHERE name LIKE 'Playbook：%') THEN
         INSERT INTO task_templates (name, nkey, description, goal, worker_count, intercept_rules)
         VALUES
     ('Playbook：Web 全流程渗透（医院/政企站点）', 'playbook：web 全流程渗透（医院/政企站点）', '适用：单域名或少量域名的 Web 系统（授权站点+点名入口）。串行五段：资产发现→未授权面探测→业务链路测试→验证留证→出报告。政企/事业单位 Web 站点实测调优的目标结构。', '对「{{目标名称}}」授权目标进行完整渗透测试，产出可复现的漏洞报告。**一个目标集合，内部严格按依赖串行推进：资产发现→服务识别→漏洞探测→验证→出报告，不跳步、不重复扫描。**
@@ -2322,6 +2327,9 @@ BEGIN
 - flag 与对应证据（请求/响应或输出截图）绑定；提交成功后在任务结论里明确标注。
 - 不把 writeup 中的 payload 当作可直接用于真实系统的攻击脚本；复盘聚焦原理与防御。', 0, '[]'::jsonb)
         ON CONFLICT (nkey) DO NOTHING;
+        END IF;
+        -- 无论首次插入还是老库跳过，都补写 flag：后续启动整批跳过，
+        -- 用户删/改的模板永不被复活。
         INSERT INTO settings(key, value) VALUES ('task_playbooks_v1', 'done')
             ON CONFLICT (key) DO NOTHING;
     END IF;

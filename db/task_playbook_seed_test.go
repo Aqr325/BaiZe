@@ -20,7 +20,10 @@ func TestPlaybookSeedStaticStructure(t *testing.T) {
 		openBlock  = "DO $task_playbooks$"
 		closeBlock = "$task_playbooks$;"
 		guard      = "IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'task_playbooks_v1') THEN"
-		writeFlag  = "INSERT INTO settings(key, value) VALUES ('task_playbooks_v1', 'done')"
+		// legacyGuard 是老库升级兼容层：flag 是后加的，无 flag 但已有 Playbook
+		// 的库必须只补 flag、跳过整批插入，否则升级时用户删/改的模板会复活。
+		legacyGuard = "IF NOT EXISTS (SELECT 1 FROM task_templates WHERE name LIKE 'Playbook：%') THEN"
+		writeFlag   = "INSERT INTO settings(key, value) VALUES ('task_playbooks_v1', 'done')"
 	)
 
 	// 门控块必须成对且各出现一次。
@@ -37,16 +40,21 @@ func TestPlaybookSeedStaticStructure(t *testing.T) {
 		t.Fatalf("schema.sql contains %d playbook flag writes, want 1", n)
 	}
 
+	if n := strings.Count(schemaSQL, legacyGuard); n != 1 {
+		t.Fatalf("schema.sql contains %d legacy-upgrade guards, want 1", n)
+	}
+
 	open := strings.Index(schemaSQL, openBlock)
 	guardPos := strings.Index(schemaSQL, guard)
+	legacyPos := strings.Index(schemaSQL, legacyGuard)
 	insertMarker := "INSERT INTO task_templates (name, nkey, description, goal, worker_count, intercept_rules)"
 	insertPos := open + strings.Index(schemaSQL[open:], insertMarker)
 	flagPos := strings.Index(schemaSQL, writeFlag)
 	close := strings.Index(schemaSQL, closeBlock)
 
-	if !(open < guardPos && guardPos < insertPos && insertPos < flagPos && flagPos < close) {
-		t.Fatalf("playbook seed block out of order: open=%d guard=%d insert=%d flag=%d close=%d",
-			open, guardPos, insertPos, flagPos, close)
+	if !(open < guardPos && guardPos < legacyPos && legacyPos < insertPos && insertPos < flagPos && flagPos < close) {
+		t.Fatalf("playbook seed block out of order: open=%d guard=%d legacy=%d insert=%d flag=%d close=%d",
+			open, guardPos, legacyPos, insertPos, flagPos, close)
 	}
 
 	// DO 块内必须保留 17 条 seed（16 破军 + 1 CTF），且每条 name 都能解析。
@@ -160,5 +168,69 @@ func TestPlaybookSeedFlagSemantics(t *testing.T) {
 	}
 	if renamedCount != 1 {
 		t.Fatalf("renamed template: new key count = %d, want 1", renamedCount)
+	}
+}
+
+// TestPlaybookSeedLegacyUpgrade 覆盖一个真实升级坑：flag 是后加的，老库可能
+// 已经有 Playbook 模板但没有 flag。此时执行新 schema 必须只补写 flag，
+// 不能整批重插 —— 否则用户此前删除/改名的模板会被"复活"。
+// 这里用与 schema.sql 同款的两层 IF 探针复刻该语义。
+func TestPlaybookSeedLegacyUpgrade(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("no test database: %v", err)
+	}
+	defer d.Close()
+	probeName := "Playbook：LEGACY 升级探针 seedtest"
+	probeNKey := strings.ToLower(strings.Join(strings.Fields(probeName), " "))
+	newName := probeName + " NEW"
+	newNKey := strings.ToLower(strings.Join(strings.Fields(newName), " "))
+	cleanup := func() {
+		_, _ = d.Exec(`DELETE FROM task_templates WHERE nkey IN ($1,$2)`, probeNKey, newNKey)
+		_, _ = d.Exec(`DELETE FROM settings WHERE key = $1`, playbookSeedFlag)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	// 老库：已有 Playbook 模板，但没有 flag。
+	if _, err := d.Exec(`INSERT INTO task_templates(name,nkey,description,goal,worker_count,intercept_rules)
+        VALUES ($1,$2,'legacy','legacy',0,'[]'::jsonb)`, probeName, probeNKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key = $1`, playbookSeedFlag); err != nil {
+		t.Fatal(err)
+	}
+
+	// 执行与 schema.sql 同款的两层门控：有 flag → 跳过；无 flag 但已有 Playbook → 只补 flag。
+	if _, err := d.Exec(`
+        DO $legacy$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM settings WHERE key = $1) THEN
+                IF NOT EXISTS (SELECT 1 FROM task_templates WHERE name LIKE 'Playbook：%') THEN
+                    INSERT INTO task_templates(name,nkey,description,goal,worker_count,intercept_rules)
+                    VALUES ($2,$3,'new','new',0,'[]'::jsonb) ON CONFLICT (nkey) DO NOTHING;
+                END IF;
+                INSERT INTO settings(key,value) VALUES ($1,'done') ON CONFLICT (key) DO NOTHING;
+            END IF;
+        END
+        $legacy$;`, playbookSeedFlag, newName, newNKey); err != nil {
+		t.Fatal(err)
+	}
+
+	var legacyCount, newCount int
+	if err := d.QueryRow(`SELECT count(*) FROM task_templates WHERE nkey = $1`, probeNKey).Scan(&legacyCount); err != nil {
+		t.Fatal(err)
+	}
+	if legacyCount != 1 {
+		t.Fatalf("legacy template must survive upgrade, count = %d", legacyCount)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM task_templates WHERE nkey = $1`, newNKey).Scan(&newCount); err != nil {
+		t.Fatal(err)
+	}
+	if newCount != 0 {
+		t.Fatalf("legacy upgrade must NOT re-insert playbooks, new count = %d", newCount)
+	}
+	if v, ok, err := d.GetSetting(playbookSeedFlag); err != nil || !ok || v != "done" {
+		t.Fatalf("flag after legacy upgrade: value=%q ok=%v err=%v", v, ok, err)
 	}
 }
