@@ -74,7 +74,7 @@ if ($Binary) {
     $_.Extension -eq '.exe' -and
     $_.Name -notmatch '\.(bad-schema|bad|pre-fix|pre-vuln)$'
   } | ForEach-Object { $_.FullName }
-  $resolved = $real | Select-Object -First 1
+  $resolved = Find-NewestBinary $real
 }
 
 if (-not $resolved) {
