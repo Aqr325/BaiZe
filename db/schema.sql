@@ -2052,3 +2052,26 @@ CREATE TABLE IF NOT EXISTS payload_sessions (
 CREATE INDEX IF NOT EXISTS idx_payload_sessions_task ON payload_sessions(task_id);
 CREATE INDEX IF NOT EXISTS idx_payload_sessions_webshell ON payload_sessions(webshell_id);
 CREATE INDEX IF NOT EXISTS idx_payload_sessions_created ON payload_sessions(created_at DESC);
+
+-- 内置任务模板：CTF 夺旗赛（授权靶场）。
+-- 仅用于本人拥有或已获书面授权的靶场/CTF 平台（DVWA、VulnHub、CTFtime 赛题、
+-- 公司自建靶场等）；描述与目标内已写明授权边界，intercept_rules 故意留空——
+-- 预设 allow 白名单会误伤用户切换到其它靶场（允许闸门一旦启用，不在名单内的
+-- 目标全部拒绝），故不预置任何拦截/允许规则，合规边界由描述文本约束。
+-- schema.sql 每次启动都会 Exec：ON CONFLICT (nkey) DO NOTHING 保证用户改动
+-- 或删除后不会被覆盖（删除后重启会补回，属内置模板预期行为）。
+INSERT INTO task_templates (name, nkey, description, goal, remark, worker_count, intercept_rules)
+VALUES (
+    'CTF 夺旗赛（授权靶场）',
+    'ctf 夺旗赛（授权靶场）',
+    '面向已授权的 CTF 靶场 / 夺旗赛平台（如 DVWA、VulnHub、Hack The Box、CTFtime 赛题、公司自建靶场）的解题任务。目标范围仅限题目或授权书明确列出的靶机与域名；禁止对未授权的公网主机、生产系统或第三方资产发起任何测试。',
+    '在授权靶场内完成指定题目并拿到 flag，产出可复现的解题过程（writeup）：
+1) 信息收集：梳理端口、服务、技术栈与题目提示，记录判断依据；
+2) 漏洞定位：结合线索定位入口，说明漏洞类型与成因；
+3) 受控验证：仅在靶场范围内复现，保留请求/响应与截图证据；
+4) 提交 flag 并复盘：写清漏洞原理、利用链与修复建议。',
+    '合规边界：仅在本人拥有或已获书面授权的靶场 / CTF 平台操作；禁止扫描、利用任何未授权资产；赛题涉及真实域名时只做情报查阅，不做主动测试。建议逐题建子任务，避免单任务范围过大。',
+    0,
+    '[]'::jsonb
+)
+ON CONFLICT (nkey) DO NOTHING;
