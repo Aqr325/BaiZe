@@ -2061,10 +2061,19 @@ CREATE INDEX IF NOT EXISTS idx_payload_sessions_created ON payload_sessions(crea
 -- intercept_rules 一律留空：破军同款设计——Playbook 只管目标结构，
 -- 操作约束由 scope 决定；预设 allow 白名单会误伤用户切换靶场。
 -- nkey = Go 的 strings.ToLower(strings.Join(strings.Fields(name), " "))。
--- schema.sql 每次启动都会 Exec；ON CONFLICT (nkey) DO NOTHING 保护用户改动。
+--
+-- 种子语义与破军一致（批次 flag，插过即跳过）：
+--   schema.sql 每次启动都会 Exec，但整批 INSERT 由 settings 表的
+--   task_playbooks_v1=done 门控。首批插入后写 flag；用户后续删除或改名
+--   模板不会在下次启动被复活。新增批次必须换新 flag（如 task_playbooks_v2），
+--   否则会被 v1 的 done 挡住——这正是破军 V1/V2/V4 各用独立 flag 的原因。
+--   ON CONFLICT (nkey) DO NOTHING 保留为并发/半途失败的兜底。
 -- ============================================================================
-INSERT INTO task_templates (name, nkey, description, goal, worker_count, intercept_rules)
-VALUES
+DO $task_playbooks$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'task_playbooks_v1') THEN
+        INSERT INTO task_templates (name, nkey, description, goal, worker_count, intercept_rules)
+        VALUES
     ('Playbook：Web 全流程渗透（医院/政企站点）', 'playbook：web 全流程渗透（医院/政企站点）', '适用：单域名或少量域名的 Web 系统（授权站点+点名入口）。串行五段：资产发现→未授权面探测→业务链路测试→验证留证→出报告。政企/事业单位 Web 站点实测调优的目标结构。', '对「{{目标名称}}」授权目标进行完整渗透测试，产出可复现的漏洞报告。**一个目标集合，内部严格按依赖串行推进：资产发现→服务识别→漏洞探测→验证→出报告，不跳步、不重复扫描。**
 
 【授权范围】
@@ -2312,4 +2321,9 @@ VALUES
 - 每个阶段先 record_fact（线索、假设、失败方向、关键 payload），不要只存在脑子里。
 - flag 与对应证据（请求/响应或输出截图）绑定；提交成功后在任务结论里明确标注。
 - 不把 writeup 中的 payload 当作可直接用于真实系统的攻击脚本；复盘聚焦原理与防御。', 0, '[]'::jsonb)
-ON CONFLICT (nkey) DO NOTHING;
+        ON CONFLICT (nkey) DO NOTHING;
+        INSERT INTO settings(key, value) VALUES ('task_playbooks_v1', 'done')
+            ON CONFLICT (key) DO NOTHING;
+    END IF;
+END
+$task_playbooks$;
