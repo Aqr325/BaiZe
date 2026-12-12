@@ -97,7 +97,10 @@ mcp-servers/hexstrike-ai/hexstrike_server.py
 mcp-servers/hexstrike-ai/hexstrike_mcp.py
 docs/白泽-skills体检-skillspector-2026-11-23.md
 mcp-servers/hexstrike-ai/assets/
-mcp-servers/
+# mcp-servers/ 整目录忽略（第三方 MCP 脚本如 hexstrike 是部署物，需自备）；
+# 但 ego-lite 是白泽自有代码（非 vendor），放行纳入版本控制，clone 即得。
+mcp-servers/*
+!mcp-servers/ego-lite/
 release/
 egress-guard/
 server/scenario_decisions.log
