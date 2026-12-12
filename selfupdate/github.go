@@ -15,7 +15,10 @@ import (
 
 // Repo 是发布源。写死而不是做成配置项：更新源可配等于给任何能改配置的人一条
 // 远程代码执行通道，对一个渗透测试平台来说这个口子开不得。
-const Repo = "RuoJi6/ARTEX"
+//
+// 指向上游的白泽发布仓而不是 ARTEX 上游：内置更新只认我们自己签发的 Release。
+// 上游 ARTEX 的版本线早已与本项目分叉，指过去会拿到无法匹配的可执行文件。
+const Repo = "Aqr325/BaiZe"
 
 // latestURL 是 GitHub 的"最新正式版"接口。它会自动跳过 prerelease 和 draft。
 const latestURL = "https://api.github.com/repos/" + Repo + "/releases/latest"
