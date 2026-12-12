@@ -17,7 +17,9 @@
 # LLM_API_KEY / LLM_MODEL / LLM_BASE_URL 由用户在平台页面添加为环境变量。
 # 基础镜像走 hub.rat.dev 加速站：docker.io 在很多网络环境不可达，
 # 加速站同源同 tag，构建产物与官方 python:3.12-slim-bookworm 等价。
-FROM hub.rat.dev/library/python:3.12-slim-bookworm
+# digest 与 docker.io 官方一致（2026-12-12 经 docker.1ms.run registry API 实证，
+# 主 Dockerfile 第 166 行已 pin 同一值），pin 后重建始终用审阅过的基础镜像。
+FROM hub.rat.dev/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 ARG TARGETARCH
 
 # 渗透工具链。--no-install-recommends 压体积。
