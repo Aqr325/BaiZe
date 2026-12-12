@@ -344,6 +344,14 @@ func (d *DB) seedPojunMCPServers() error {
 		// RAG 语料采集。uvx 启动，首次启用时拉包（含浏览器依赖需 scrapling install）。
 		// 默认 disabled，与其余 Pojun 种子一致，用户按需启用。
 		{"scrapling", "stdio", "cmd", []string{"/c", "uvx", "scrapling@latest", "mcp"}, ""},
+		// ego-lite（ego lite 浏览器，chromium 内核）MCP：零依赖 Python stdio 服务器，
+		// 把 ego-browser CLI 包装成 23 个浏览器工具，供 agent 驱动真实浏览器做
+		// 渗透/取证采集。与内置 browser（Playwright）并列但走独立通道（不接流量捕获
+		// 代理联动）。默认 disabled；启用前需 ego lite 桌面 app 活跃（ego-browser
+		// nodejs 依赖其 Node 运行时 bridge），且 python3 对服务账户可见（SYSTEM 环境
+		// 下建议在 MCP 配置 env 设 EGO_BROWSER_PATH 绝对路径）。详见
+		// mcp-servers/ego-lite/README.md。
+		{"ego-lite", "stdio", "cmd", []string{"/c", "python3", "mcp-servers/ego-lite/ego_lite_mcp.py"}, ""},
 	}
 	for _, s := range seeds {
 		argsJSON, err := json.Marshal(s.args)
