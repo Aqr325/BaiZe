@@ -185,8 +185,8 @@ export const settingsMessages = {
   ],
   "settings.unattendedMode": ["无人值守模式", "Unattended mode"],
   "settings.unattendedModeHelp": [
-    "长时间无人看管运行时开启：判官不可用或审批超时一律按“拒绝”处理，绝不因配置降级而自动放行破坏性操作（无人值守但可控）。默认关闭。",
-    "Enable for long unattended runs: judge failures and approval timeouts always resolve to deny, never auto-allowing a destructive action via a downgraded config. Off by default.",
+    "开启后无人看管运行：判官拿不准/不可用、越界审批拿不准或判官未接线，一律立即按“拒绝”处理，绝不因配置降级而自动放行破坏性操作（无人值守但可控）。默认开启；需人工兜底审批时可关闭。",
+    "Enable for unattended runs: judge failures, judge timeouts and unadjudicated out-of-bounds approvals all resolve to deny immediately — never auto-allowing a destructive action via a downgraded config. On by default; turn off when a human should be able to approve on demand.",
   ],
   "settings.globalProxy": ["全局代理", "Global proxy"],
   "settings.globalProxyHelp": [

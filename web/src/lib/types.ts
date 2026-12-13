@@ -1076,7 +1076,7 @@ export interface Settings {
   opsec_enabled?: boolean;
   /** 是否对 WebFetch/MCP 外部内容加不可信标记。默认开启。 */
   untrusted_marking?: boolean;
-  /** 无人值守模式：判官 fail/ask-timeout 策略强制收敛为 deny。默认关闭。 */
+  /** 无人值守模式：判官 fail/ask-timeout 策略强制收敛为 deny，越界审批（fence）拿不准/无判官也立即拒绝。默认开启。 */
   unattended_mode?: boolean;
   credential_agent_enabled: boolean;
   credential_traffic_binding: boolean;

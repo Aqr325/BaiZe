@@ -49,7 +49,7 @@ export default function SystemSettingsPage() {
   const [browserScreenshotTimestamp, setBrowserScreenshotTimestamp] = React.useState(false);
   const [opsecEnabled, setOpsecEnabled] = React.useState(false);
   const [untrustedMarking, setUntrustedMarking] = React.useState(true);
-  const [unattendedMode, setUnattendedMode] = React.useState(false);
+  const [unattendedMode, setUnattendedMode] = React.useState(true);
   const [settingQuery, setSettingQuery] = React.useState("");
   const [activeCategory, setActiveCategory] = React.useState("system");
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);

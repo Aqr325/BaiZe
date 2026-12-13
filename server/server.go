@@ -3916,7 +3916,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"browser_screenshot_timestamp_enabled": s.m.pg.GetBool(settingScreenshotTimestamp, false),
 		"opsec_enabled":                        s.m.pg.GetBool(settingOpsecEnabled, false),
 		"untrusted_marking":                    s.m.pg.GetBool(settingUntrustedMarking, true),
-		"unattended_mode":                      s.m.pg.GetBool(settingUnattended, false),
+		"unattended_mode":                      s.m.pg.GetBool(settingUnattended, true),
 		"agent_traffic_binding":                s.m.pg.GetBool(settingAgentTrafficBinding, false),
 		"task_intelligence_enabled":            s.m.pg.GetBool(db.SettingTaskIntelligence, false),
 		db.SettingTaskAutoTitle:                s.m.pg.GetBool(db.SettingTaskAutoTitle, false),
