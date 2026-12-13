@@ -86,6 +86,11 @@ func main() {
 }
 
 func run() int {
+	// 进程级运行时调优必须在一切分配之前：这些 API 全局且只对后续分配生效。
+	// 放在最前面，也让「未配置 LLM / 未开库 / 未绑端口」的启动失败路径同样
+	// 落在调优后的 GC 行为上，日志能第一时间看到生效值。
+	tuneRuntime()
+
 	var (
 		addr    = flag.String("addr", ":8787", "HTTP listen address")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")

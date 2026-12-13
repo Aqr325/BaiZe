@@ -90,7 +90,9 @@ web/stage-test/
 *.exe.bak
 *.exe~
 *.bak
-BAIZE
+# 锚定到根目录的 0 字节 BAIZE 文件。裸 `BAIZE` 在大小写不敏感文件系统（Windows）上会
+# 匹配到任意层级同名目录——把 cmd/baize/ 下所有新文件一并忽略掉。见 2026-12-13 性能优化。
+/BAIZE
 *.log
 api-recon-scan.json
 mcp-servers/hexstrike-ai/hexstrike_server.py

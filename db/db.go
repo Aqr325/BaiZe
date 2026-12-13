@@ -29,6 +29,12 @@ const schemaMigrationLockKey int64 = 7337741001
 // advisory lock 会在持有一条连接的同时让 seedBuiltins 另取连接），不会自锁。
 const maxOpenConns = 32
 
+// maxIdleConns 是空闲连接保留数。刻意低于 maxOpenConns：高峰按需开到 32，空闲期
+// 只保留 16 条，其余连接释放——每条 pgx 空闲连接仍持有读/写缓冲与语句缓存（数十至
+// 数百 KB），保留过多在「大部分时间空闲」的部署形态下是纯内存/CPU 浪费。16 仍足以
+// 覆盖 UI 轮询 + scheduler tick 的常规突发，不会引入频繁重连的延迟抖动。
+const maxIdleConns = 16
+
 var schemaDeadlockRetryDelays = [...]time.Duration{
 	100 * time.Millisecond,
 	250 * time.Millisecond,
@@ -159,7 +165,7 @@ func Open(dsn string) (*DB, error) {
 	// "读不到"和"没有"。maxOpenConns 要留出余量给 psql / reset-password.sh 以及
 	// 可能并存的其他实例；若 max_connections 调低过，这里也要跟着往下调。
 	sqlDB.SetMaxOpenConns(maxOpenConns)
-	sqlDB.SetMaxIdleConns(maxOpenConns)
+	sqlDB.SetMaxIdleConns(maxIdleConns)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	if err := sqlDB.Ping(); err != nil {

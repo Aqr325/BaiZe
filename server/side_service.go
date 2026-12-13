@@ -116,12 +116,21 @@ func (sq *SideQuestions) flush() {
 	if sq == nil || sq.pg == nil {
 		return
 	}
-	sq.commands.Lock()
-	defer sq.commands.Unlock()
+	// 空批快速路径：没有待落库快照时既不重建 map 也不拿 commands 锁。
+	// 原实现每 250ms 无条件 `sq.pending = map[...]{}`，空闲期每秒制造 4 次
+	// 空 map 分配，纯属给 GC 添活。锁顺序注意：这里只在 mu 下判空即返回，
+	// 不持有 commands；非空时按原顺序 commands→mu，不引入嵌套。
 	sq.mu.Lock()
+	if len(sq.pending) == 0 {
+		sq.mu.Unlock()
+		return
+	}
 	pending := sq.pending
 	sq.pending = map[string]sidequestion.Snapshot{}
 	sq.mu.Unlock()
+
+	sq.commands.Lock()
+	defer sq.commands.Unlock()
 	for key, snap := range pending {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		err := sq.pg.SaveSideSnapshot(ctx, snap)
