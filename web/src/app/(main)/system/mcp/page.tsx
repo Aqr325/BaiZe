@@ -1,7 +1,18 @@
 "use client";
 import * as React from "react";
 
-import { LayoutTemplateIcon, PlugZapIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
+import {
+  CheckIcon,
+  DownloadIcon,
+  LayoutTemplateIcon,
+  Loader2Icon,
+  PlugZapIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  ServerIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +29,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { Agent, MCPServer, MCPTemplate, MCPTool } from "@/lib/types";
+import type { Agent, MCPServer, MCPProvisionDetect, MCPTemplate, MCPTool } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -61,6 +72,10 @@ export default function MCPPage() {
   const [tplOpen, setTplOpen] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
 
+  // 本地 MCP 工具安装检测：provision[key]=检测结果；applying[key]=一键安装进行中。
+  const [provision, setProvision] = React.useState<Record<string, MCPProvisionDetect | undefined>>({});
+  const [applying, setApplying] = React.useState<Record<string, boolean>>({});
+
   const load = React.useCallback(() => {
     api
       .agents()
@@ -86,6 +101,23 @@ export default function MCPPage() {
       .then(setTemplates)
       .catch(() => undefined);
   }, [load]);
+
+  // 检测所有 stdio 模板的本地安装状态（只读，逐个打 node/npm）。
+  const detectAll = React.useCallback(() => {
+    for (const t of templates) {
+      api
+        .mcpProvisionDetect({ key: t.key })
+        .then((d) => setProvision((p) => ({ ...p, [t.key]: d })))
+        .catch(() => undefined);
+    }
+  }, [templates]);
+  // 打开模板库时启动检测；再次打开会重新检测（安装状态可能已变化）。
+  React.useEffect(() => {
+    if (tplOpen) {
+      setProvision({});
+      detectAll();
+    }
+  }, [tplOpen, detectAll]);
 
   function setF(patch: Partial<FormState>) {
     setForm((f) => ({ ...f, ...patch }));
@@ -241,6 +273,29 @@ export default function MCPPage() {
       toast.error(ui("screen.9a6b8ca1d52324") + (e as Error).message);
     } finally {
       setTesting(false);
+    }
+  }
+
+  // 一键安装并建立联系（本地）/ 一键启动并建立联系（已装）：
+  // 后端检测 → 未装则在允许列表内 npm 全局安装 → 保存配置（同名复用）→ 拨号列工具。
+  async function applyTemplate(t: MCPTemplate) {
+    setApplying((a) => ({ ...a, [t.key]: true }));
+    try {
+      const r = await api.mcpProvisionApply(t.key);
+      if (r.ok && r.connect_ok) {
+        const n = r.tools?.length ?? 0;
+        toast.success(`${t.name} 已${r.installed_now ? "安装并" : ""}建立联系，${n} 个工具`);
+      } else if (r.ok && !r.connect_ok) {
+        toast.warning(`${t.name}：${r.message ?? "已保存，但建立联系失败"}`);
+      } else {
+        toast.error(`${t.name} 处理失败：${r.message ?? "未知原因"}`);
+      }
+      load();
+      detectAll(); // 安装后状态会变，重新检测
+    } catch (e) {
+      toast.error(`${t.name} 处理失败：` + (e as Error).message);
+    } finally {
+      setApplying((a) => ({ ...a, [t.key]: false }));
     }
   }
 
@@ -419,6 +474,61 @@ export default function MCPPage() {
     );
   }
 
+  // 模板卡片底部：本地安装状态 + 一键按钮。检测中/已安装/未安装/缺 Node/远程 五种态。
+  function renderProvisionRow(t: MCPTemplate) {
+    const d = provision[t.key];
+    const busy = applying[t.key] ?? false;
+
+    let status: React.ReactNode;
+    if (!d) {
+      status = (
+        <span className="text-muted-foreground flex items-center gap-1 text-xs">
+          <Loader2Icon className="size-3.5 animate-spin" /> 检测安装状态…
+        </span>
+      );
+    } else if (d.mode === "remote") {
+      status = <span className="text-muted-foreground text-xs">远程服务，无需本地安装</span>;
+    } else if (!d.runtime_ok) {
+      status = (
+        <span className="text-amber-600 text-xs dark:text-amber-400">⚠ {d.message ?? "缺少 Node 运行时"}</span>
+      );
+    } else if (d.installed) {
+      status = (
+        <span className="text-emerald-600 flex items-center gap-1 text-xs dark:text-emerald-400">
+          <CheckIcon className="size-3.5" /> 已安装{d.package ? `（${d.package}）` : ""}
+        </span>
+      );
+    } else {
+      status = (
+        <span className="text-amber-600 flex items-center gap-1 text-xs dark:text-amber-400">
+          <XIcon className="size-3.5" /> 未安装
+        </span>
+      );
+    }
+
+    let label = "";
+    let unsupported = false;
+    if (d) {
+      if (d.mode === "remote") label = "建立联系";
+      else if (d.runtime_ok && d.installed) label = "一键启动并建立联系";
+      else if (d.runtime_ok && !d.installed && d.installable) label = "一键安装并建立联系";
+      else if (d.runtime_ok && !d.installed && !d.installable) unsupported = true;
+    }
+
+    return (
+      <div className="mt-3 flex items-center gap-2 border-t pt-3">
+        {status}
+        {label ? (
+          <Button size="sm" className="ml-auto" disabled={busy} onClick={() => void applyTemplate(t)}>
+            {busy ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />} {label}
+          </Button>
+        ) : unsupported ? (
+          <span className="text-muted-foreground ml-auto text-xs">该包不支持一键安装，请用「使用模板」手动添加</span>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div>
@@ -586,6 +696,7 @@ export default function MCPPage() {
                         ))}
                       </ul>
                     )}
+                    {renderProvisionRow(t)}
                   </div>
                 ))
               )}

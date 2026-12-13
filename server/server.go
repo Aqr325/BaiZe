@@ -1265,6 +1265,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/security/mcp-pin/config", s.getMCPPinConfig)
 	mux.HandleFunc("PUT /api/security/mcp-pin/config", s.putMCPPinConfig)
 	mux.HandleFunc("POST /api/mcp/{id}/refresh", s.pgRefreshMCP)
+	// 本地 MCP 工具安装检测 / 一键安装并建立联系（见 mcp_provision.go）。
+	// detect 只读；apply 仅认内置模板 key + allowlist 包，防任意 command 安装。
+	mux.HandleFunc("POST /api/mcp-provision/detect", s.pgMCPProvisionDetect)
+	mux.HandleFunc("POST /api/mcp-provision/apply", s.pgMCPProvisionApply)
 	// 资产同步 — ScopeSentry 数据源
 	mux.HandleFunc("GET /api/sync/scopesentry/status", s.syncSSStatus)
 	mux.HandleFunc("POST /api/sync/scopesentry/datasource", s.syncSSDatasource)

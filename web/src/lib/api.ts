@@ -80,6 +80,8 @@ import type {
   MCPServer,
   MCPTemplate,
   MCPTool,
+  MCPProvisionApply,
+  MCPProvisionDetect,
   MissingSkill,
   ModelTokenStat,
   NotificationChannel,
@@ -269,7 +271,11 @@ function isAuthEndpoint(path: string): boolean {
 // Combine a caller-provided signal with a default timeout without AbortSignal.any,
 // which is unavailable on some Node versions. Listeners/timers are always removed
 // so cancelled requests never leave stray side effects or keep the loop alive.
-function withRequestSignal(external?: AbortSignal | null): { signal: AbortSignal | undefined; cleanup: () => void } {
+// timeoutMs overrides REQUEST_TIMEOUT_MS for long operations (e.g. npm install).
+function withRequestSignal(
+  external?: AbortSignal | null,
+  timeoutMs?: number,
+): { signal: AbortSignal | undefined; cleanup: () => void } {
   // Isolated test VMs may not expose AbortController; fall back to the caller's
   // signal there so the transport keeps its previous behavior.
   if (typeof AbortController === "undefined") {
@@ -281,7 +287,10 @@ function withRequestSignal(external?: AbortSignal | null): { signal: AbortSignal
     if (external.aborted) controller.abort(external.reason);
     else external.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(new Error("request timeout")), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => controller.abort(new Error("request timeout")),
+    timeoutMs ?? REQUEST_TIMEOUT_MS,
+  );
   return {
     signal: controller.signal,
     cleanup: () => {
@@ -302,10 +311,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function http<T>(path: string, init?: RequestInit): Promise<T> {
+export async function http<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
   const token = getToken();
-  const { signal, cleanup } = withRequestSignal(init?.signal);
+  const { signal, cleanup } = withRequestSignal(init?.signal, timeoutMs);
   let r: Response;
   try {
     r = await apiFetch(`/api${path}`, {
@@ -433,8 +442,8 @@ export function openSSE(path: string): EventSource {
 // `signal` is the last optional argument to stay backward compatible with all
 // existing callers. It is merged with the default timeout inside http().
 const get = <T>(p: string, signal?: AbortSignal) => http<T>(p, { signal });
-const post = <T>(p: string, body?: unknown, signal?: AbortSignal) =>
-  http<T>(p, { method: "POST", body: body ? JSON.stringify(body) : undefined, signal });
+const post = <T>(p: string, body?: unknown, signal?: AbortSignal, timeoutMs?: number) =>
+  http<T>(p, { method: "POST", body: body ? JSON.stringify(body) : undefined, signal }, timeoutMs);
 const put = <T>(p: string, body?: unknown, signal?: AbortSignal) =>
   http<T>(p, { method: "PUT", body: body ? JSON.stringify(body) : undefined, signal });
 const patch = <T>(p: string, body?: unknown, signal?: AbortSignal) =>
@@ -1734,6 +1743,12 @@ export const api = {
   // 连接测试：起临时连接列工具，不落库。tools 返回 {name, description}[]。
   testMcpServer: (m: Partial<MCPServer>) =>
     post<{ ok: boolean; tools?: { name: string; description?: string }[]; error?: string }>("/mcp-test", m),
+  // 本地 MCP 工具安装检测（只读）：按模板 key 或任意 stdio 配置（command+args）。
+  mcpProvisionDetect: (body: { key?: string; command?: string; args?: string[] }) =>
+    post<MCPProvisionDetect>("/mcp-provision/detect", body),
+  // 一键安装并建立联系（仅内置模板 key；安装走 allowlist）。安装可能首拉包，放宽到 10 分钟。
+  mcpProvisionApply: (key: string) =>
+    post<MCPProvisionApply>("/mcp-provision/apply", { key }, undefined, 10 * 60 * 1000),
   // 任务清单导出（CSV/JSON），blob 下载沿用 pentestReport 的约定。
   exportTasks: async (format: "csv" | "json") => {
     const token = getToken();

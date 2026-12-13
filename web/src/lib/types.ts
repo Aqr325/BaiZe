@@ -1489,6 +1489,32 @@ export interface MCPTool {
   description: string;
 }
 
+// 本地 MCP 工具安装检测（POST /api/mcp-provision/detect）：
+// 检测 node/npm 运行时与 npm 包是否已全局安装。mode=remote（http/sse 模板）无需本地安装。
+export interface MCPProvisionDetect {
+  mode: "local" | "remote";
+  installed: boolean;
+  runtime_ok: boolean;
+  runtime?: { node?: string; npm?: string };
+  package?: string;
+  installable: boolean;
+  message?: string;
+}
+
+// 一键安装并建立联系（POST /api/mcp-provision/apply）：
+// 检测 → 未装则允许列表内全局安装 → 保存配置 → 拨号列工具。
+export interface MCPProvisionApply {
+  ok: boolean;
+  code?: "no_runtime" | "not_installable" | "install_failed" | "save_failed" | "connect_failed";
+  mode?: "local" | "remote";
+  applied: boolean;
+  installed_now: boolean;
+  server_id?: number;
+  connect_ok: boolean;
+  tools?: { name: string; description?: string }[];
+  message?: string;
+}
+
 // ---- Skills ----
 // Fields align with the agentskills.io open specification.
 // description covers both "what the skill does" and "when to use it".
