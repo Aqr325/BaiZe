@@ -425,7 +425,19 @@ func (g *Guard) fenceAsk(ctx context.Context, ev hook.Event, fence *Fence, surfa
 				g.maybeStopWorker(ctx, dec)
 				return res
 			case "ask":
-				// 判官拿不准 → 转人工兜底（Judge 已带 ask 超时/超时动作）。
+				// 判官拿不准。
+				if g.interceptor.UnattendedOn() {
+					// 无人值守：无人在场回答审批，立即 fail-safe 拒绝——绝不自动
+					// 放行一次未裁决的越界调用（与 convergeUnattended 同一哲学）。
+					dec.RuleName = "越界授权·无人值守自动拒绝"
+					dec.Message = "无人值守模式下判官拿不准，按 fail-safe 自动拒绝越界调用（未裁决不放行）"
+					dec.ModelFallback = true
+					g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
+					res := g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
+					g.maybeStopWorker(ctx, dec)
+					return res
+				}
+				// 有人值守 → 转人工兜底（Judge 已带 ask 超时/超时动作）。
 				dec.RuleName = "越界授权·AI复核转人工"
 				if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 					return g.block(ev.ToolName, systemBlockMessage("越界授权未通过（用户拒绝或审批超时）"), "")
@@ -434,9 +446,23 @@ func (g *Guard) fenceAsk(ctx context.Context, ev hook.Event, fence *Fence, surfa
 				return hook.Result{}
 			}
 		}
+		// 判官未接线（judged==false）。无人值守下不能回退人工（无人在场），
+		// 也无裁决能力 → 立即 fail-safe 拒绝，不转人工、不等待。
+		if g.interceptor.UnattendedOn() {
+			dec := intercept.Decision{
+				Action:        "deny",
+				RuleName:      "越界授权·无人值守自动拒绝",
+				Message:       "无人值守模式下判官未接线，按 fail-safe 自动拒绝越界调用（无裁决不放行）",
+				ModelFallback: true,
+			}
+			g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
+			res := g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
+			g.maybeStopWorker(ctx, dec)
+			return res
+		}
 	}
 
-	// 2) 判官未接线 → 回退纯人工审批（旧行为，向后兼容）。
+	// 2) 判官未接线（有人值守）→ 回退纯人工审批（旧行为，向后兼容）。
 	dec := intercept.Decision{
 		Action:   "ask",
 		RuleName: "越界授权",

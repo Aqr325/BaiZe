@@ -217,6 +217,12 @@ func (i *Interceptor) unattendedOn() bool {
 	return f != nil && f()
 }
 
+// UnattendedOn reports whether unattended mode is active, i.e. no operator is
+// present to answer an approval prompt. Exported so callers that construct
+// their own approval flow (e.g. Guard.fenceAsk) can converge any "ask"-type
+// outcome immediately instead of blocking on a human who will not come back.
+func (i *Interceptor) UnattendedOn() bool { return i.unattendedOn() }
+
 // defaultEnabledTools is the hard-coded set of tools that enter the intercept
 // rule system when no intercept_enabled_tools setting has been saved.
 var defaultEnabledTools = []string{
