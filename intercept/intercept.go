@@ -573,11 +573,36 @@ func (i *Interceptor) SetJudgeConfig(c JudgeConfig) error {
 // Ask verdicts carry the human-approval
 // timeout so the existing HandleAsk consumes them unchanged.
 func (i *Interceptor) Judge(ctx context.Context, tool string, arguments json.RawMessage) (Decision, bool) {
+	return i.judge(ctx, tool, arguments, false)
+}
+
+// JudgeFence runs the same LLM judge for a Fence out-of-bounds call, bypassing
+// the global judge.enabled switch. Rationale: a fence violation is a task-level
+// hard boundary that must be adjudicated. Gating it on that switch (default off)
+// would reproduce exactly the "every out-of-bounds call needs a human click"
+// fatigue that Fence was introduced to remove. judge.enabled therefore keeps
+// gating only the optional ruleTail fallback.
+//
+// Fail-safe is unchanged: model failure still routes to FailAction (default
+// "ask" → human), unattended mode converges it to "deny" (convergeUnattended),
+// and a not-wired reviewer returns judged=false so the caller falls back to
+// human approval.
+func (i *Interceptor) JudgeFence(ctx context.Context, tool string, arguments json.RawMessage) (Decision, bool) {
+	return i.judge(ctx, tool, arguments, true)
+}
+
+// judge is the shared judge implementation. fence=true means the call comes
+// from the Fence out-of-bounds path and is adjudicated regardless of the global
+// judge.enabled switch.
+func (i *Interceptor) judge(ctx context.Context, tool string, arguments json.RawMessage, fence bool) (Decision, bool) {
 	cfg := i.judgeConfig()
 	i.mu.RLock()
 	rv := i.reviewer
 	i.mu.RUnlock()
-	if !cfg.Enabled || rv == nil {
+	if !cfg.Enabled && !fence {
+		return Decision{}, false
+	}
+	if rv == nil {
 		return Decision{}, false
 	}
 

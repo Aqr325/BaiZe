@@ -396,13 +396,47 @@ func (g *Guard) ruleTail(ctx context.Context, ev hook.Event) hook.Result {
 	return hook.Result{}
 }
 
-// fenceAsk 把一次越界调用转「越界授权」人工审批；授权通过后记录越界授权，
-// 相同 surface 的后续调用不再重复询问。
+// fenceAsk 处理一次越界调用，按「AI 自动审核 → 人工兜底」裁决：
+//
+//  1. LLM 判官先裁（JudgeFence，fence 越界是硬边界，必裁；判官需已接线）。
+//     allow → 放行 + 记录越界授权；deny → 硬拦截；ask → 转人工兜底。
+//  2. 判官未接线（无 LLM）→ 回退纯人工审批（旧行为，向后兼容）。
+//
+// 授权通过后记录越界授权，相同 surface 的后续调用不再重复裁决/询问。
 func (g *Guard) fenceAsk(ctx context.Context, ev hook.Event, fence *Fence, surface string) hook.Result {
 	if ctx.Err() != nil {
 		return g.block(ev.ToolName, systemBlockMessage("工作已取消，平台安全管控阻止执行"), "")
 	}
+	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	convID := intercept.ConvIDFromContext(ctx)
+
+	// 1) AI 自动审核：LLM 判官先裁（与 ruleTail 共用同一套判官配置/安全兜底）。
+	if g.interceptor != nil {
+		if dec, judged := g.interceptor.JudgeFence(ctx, ev.ToolName, ev.Input); judged {
+			switch dec.Action {
+			case "allow":
+				// 判官放行：留痕 + 记录越界授权（相同 surface 不再重复裁决）。
+				g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "allowed")
+				_ = fence.Authorize(surface, ev.ToolName, ev.Input)
+				return hook.Result{}
+			case "deny":
+				g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
+				res := g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
+				g.maybeStopWorker(ctx, dec)
+				return res
+			case "ask":
+				// 判官拿不准 → 转人工兜底（Judge 已带 ask 超时/超时动作）。
+				dec.RuleName = "越界授权·AI复核转人工"
+				if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
+					return g.block(ev.ToolName, systemBlockMessage("越界授权未通过（用户拒绝或审批超时）"), "")
+				}
+				_ = fence.Authorize(surface, ev.ToolName, ev.Input)
+				return hook.Result{}
+			}
+		}
+	}
+
+	// 2) 判官未接线 → 回退纯人工审批（旧行为，向后兼容）。
 	dec := intercept.Decision{
 		Action:   "ask",
 		RuleName: "越界授权",
