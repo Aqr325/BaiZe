@@ -100,11 +100,13 @@ jobs:
           echo "scan exit markers: fail=$fail"
           exit $fail
 
-  # 前端质量门禁：biome lint + check + tsc。此前 CI 只有 Go 测试和 skill 体检，
-  # 前端从未在 CI 执行过任何检查；本 job 补齐，与 go-test 并行跑。
+  # 前端质量门禁：biome lint + check + tsc + build:static。此前 CI 只有 Go 测试和
+  # skill 体检，前端从未在 CI 执行过任何检查；本 job 补齐，与 go-test 并行跑。
+  # build:static 是「源码引用的包 ⊆ package.json」的 smoke test：依赖缺失、
+  # package.json 与源码不同步时，本步骤会先于 release 失败（见 issue #2）。
   frontend-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,3 +128,6 @@ jobs:
       - name: Frontend typecheck gate
         working-directory: web
         run: npx tsc --noEmit
+      - name: Frontend static build gate
+        working-directory: web
+        run: npm run build:static
