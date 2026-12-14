@@ -1,3 +1,9 @@
+#!/usr/bin/env sh
+# husky v9 以仓库 toplevel 为 cwd 运行 hook，但 package.json 与全部 npm 脚本在 web/ 下。
+# 定位到 web/ 再执行，否则 `npm run generate:presets` 会因找不到 package.json 报
+# `enoent Could not read package.json`（任何 fresh clone 跑 npm ci 装上 hook 后都会触发）。
+cd "$(git rev-parse --show-toplevel)/web" || exit 1
+
 npm run generate:presets
 git add src/lib/preferences/theme.ts
 npm exec -- lint-staged
