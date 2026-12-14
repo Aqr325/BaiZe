@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -229,5 +230,98 @@ func TestMCPProvisionDetectHandler(t *testing.T) {
 		"/api/mcp-provision/detect", strings.NewReader(`{}`)))
 	if rec3.Code != http.StatusBadRequest {
 		t.Fatalf("empty body code=%d, want 400", rec3.Code)
+	}
+}
+
+// TestUserProfileOfNodeDir：从 node 目录反推用户 profile，纯字符串逻辑。
+func TestUserProfileOfNodeDir(t *testing.T) {
+	// 真实 SystemDrive 下的构造路径（不要求用户目录存在，纯解析）。
+	sd := os.Getenv("SystemDrive")
+	root := sd + `\Users`
+	cases := []struct {
+		dir  string
+		want string // ""=不归属任何用户
+	}{
+		{root + `\HONOR\Tools\nodejs`, root + `\HONOR`},
+		{root + `\HONOR\.workbuddy\binaries\node\versions\22.23.4-6`, root + `\HONOR`},
+		{root + `\foo\nodejs`, root + `\foo`},
+		{`C:/Program Files\nodejs`, ""},
+		{root + `\HONOR`, ""},                                 // 恰好是用户根，不是其下子目录
+		{root + `\HONOR\Tools\nodejs\extra`, root + `\HONOR`}, // 更深路径也归属同用户
+	}
+	for _, c := range cases {
+		if got := userProfileOfNodeDir(c.dir); got != c.want {
+			t.Errorf("userProfileOfNodeDir(%q)=%q, want %q", c.dir, got, c.want)
+		}
+	}
+}
+
+// TestParseNpmrcConfig：解析 prefix/registry，跳过注释/空行/无等号行，处理引号。
+func TestParseNpmrcConfig(t *testing.T) {
+	dir := t.TempDir()
+	content := "# 注释行\nregistry=https://registry.npmmirror.com\n" +
+		"prefix=\"C:/Users/HONOR/.workbuddy/binaries/node/versions/22.22.2-6\"\n" +
+		"cache=C:/Users/HONOR/AppData/Local/npm-cache-new\n; 分号注释\n"
+	if err := os.WriteFile(filepath.Join(dir, ".npmrc"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prefix, registry, ok := parseNpmrcConfig(dir)
+	if !ok || prefix != "C:/Users/HONOR/.workbuddy/binaries/node/versions/22.22.2-6" {
+		t.Fatalf("parseNpmrcConfig prefix=%q registry=%q ok=%v", prefix, registry, ok)
+	}
+	if registry != "https://registry.npmmirror.com" {
+		t.Fatalf("registry=%q", registry)
+	}
+
+	// 无 prefix → ok=false。
+	dir2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir2, ".npmrc"), []byte("registry=https://x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := parseNpmrcConfig(dir2); ok {
+		t.Fatal("无 prefix 应 ok=false")
+	}
+
+	// 文件不存在 → ok=false。
+	if _, _, ok := parseNpmrcConfig(t.TempDir()); ok {
+		t.Fatal("无 .npmrc 应 ok=false")
+	}
+}
+
+// TestInjectNpmConfigFromUserDir：注入 npm_config_prefix/registry，且已有值不覆盖。
+func TestInjectNpmConfigFromUserDir(t *testing.T) {
+	origPrefix := os.Getenv("npm_config_prefix")
+	origReg := os.Getenv("npm_config_registry")
+	defer func() {
+		os.Unsetenv("npm_config_prefix")
+		os.Unsetenv("npm_config_registry")
+		if origPrefix != "" {
+			os.Setenv("npm_config_prefix", origPrefix)
+		}
+		if origReg != "" {
+			os.Setenv("npm_config_registry", origReg)
+		}
+	}()
+	os.Unsetenv("npm_config_prefix")
+	os.Unsetenv("npm_config_registry")
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".npmrc"),
+		[]byte("prefix="+dir+"\nregistry=https://mirror.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	injectNpmConfigFromUserDir(dir)
+	if os.Getenv("npm_config_prefix") != dir {
+		t.Fatalf("prefix 未注入: %q", os.Getenv("npm_config_prefix"))
+	}
+	if os.Getenv("npm_config_registry") != "https://mirror.example" {
+		t.Fatalf("registry 未注入: %q", os.Getenv("npm_config_registry"))
+	}
+
+	// 已有值不覆盖。
+	os.Setenv("npm_config_prefix", "C:/keep")
+	injectNpmConfigFromUserDir(dir)
+	if os.Getenv("npm_config_prefix") != "C:/keep" {
+		t.Fatalf("已有 prefix 被覆盖: %q", os.Getenv("npm_config_prefix"))
 	}
 }

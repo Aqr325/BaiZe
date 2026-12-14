@@ -1503,6 +1503,7 @@ export interface MCPProvisionDetect {
   // 启动时扫描注入的目录（见 server/mcp_provision.go ensureNodeOnPath）。
   node_source?: "path" | "fallback";
   node_dir?: string;
+  npm_prefix?: string;
 }
 
 // 一键安装并建立联系（POST /api/mcp-provision/apply）：

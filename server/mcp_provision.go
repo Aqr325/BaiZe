@@ -65,8 +65,100 @@ func ensureNodeOnPath() string {
 	d := dirs[0]
 	os.Setenv("PATH", d+string(os.PathListSeparator)+os.Getenv("PATH"))
 	nodeInjectedFrom = d
+	// 服务（LocalSystem）的 %USERPROFILE% 不是真实用户目录，npm 读不到用户级 .npmrc，
+	// 全局 prefix 会回落到 node 安装目录——导致 detect 把已装的包误判为未装、apply 重复装。
+	// 从同一用户的 .npmrc 读 prefix/registry 注入环境变量（优先级高于 .npmrc），
+	// 使 detect/install/npx 拨号与用户在控制台 npm install -g 的落点一致。
+	injectNpmConfigFromUserDir(userProfileOfNodeDir(d))
 	log.Printf("[mcp-provision] 服务 PATH 无 node，已注入运行时: %s", d)
 	return d
+}
+
+// userProfileOfNodeDir 从 node 目录反推其所属用户 profile（C:\Users\<name>）。
+// 纯字符串逻辑：仅当 dir 位于 <SystemDrive>\Users\<name>\ 下才返回该用户目录，否则 ""。
+func userProfileOfNodeDir(dir string) string {
+	// 注意：filepath.Join("C:", "Users") 在 Windows 会得 "C:Users"（drive-relative），
+	// 不是 "C:\Users"。必须显式补分隔符，与 discoverNodeDirs 的 Glob 路径一致。
+	root := filepath.Clean(os.Getenv("SystemDrive") + string(os.PathSeparator) + "Users")
+	d := filepath.Clean(dir)
+	if len(d) <= len(root)+1 || !strings.EqualFold(d[:len(root)], root) {
+		return ""
+	}
+	if d[len(root)] != os.PathSeparator {
+		return ""
+	}
+	rest := d[len(root)+1:]
+	i := strings.IndexByte(rest, os.PathSeparator)
+	if i <= 0 {
+		return ""
+	}
+	return d[:len(root)+1+i]
+}
+
+// parseNpmrcConfig 读取 <userDir>/.npmrc 里的 prefix 与 registry（用户级全局配置）。
+// 纯读取，注释/空行/无 = 行跳过；prefix 缺失时 ok=false。
+func parseNpmrcConfig(userDir string) (prefix, registry string, ok bool) {
+	data, err := os.ReadFile(filepath.Join(userDir, ".npmrc"))
+	if err != nil {
+		return "", "", false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		k, v, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), "\"")
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "prefix":
+			if v != "" {
+				prefix = v
+			}
+		case "registry":
+			if v != "" {
+				registry = v
+			}
+		}
+	}
+	if prefix == "" {
+		return "", "", false
+	}
+	return prefix, registry, true
+}
+
+// injectNpmConfigFromUserDir 把用户 .npmrc 的全局 prefix/registry 注入进程环境变量，
+// 使服务上下文里 npm 的行为与真实用户一致。已有 npm_config_prefix 时不覆盖。
+func injectNpmConfigFromUserDir(userDir string) {
+	if os.Getenv("npm_config_prefix") != "" {
+		return
+	}
+	var prefix, registry string
+	var ok bool
+	if userDir != "" {
+		prefix, registry, ok = parseNpmrcConfig(userDir)
+	}
+	if !ok {
+		// 回退：任意用户 profile 的 .npmrc（多用户机器取第一个有 prefix 的）。
+		users, _ := filepath.Glob(filepath.Join(os.Getenv("SystemDrive"), `\Users\*`))
+		for _, u := range users {
+			if p, r, f := parseNpmrcConfig(u); f {
+				prefix, registry, ok = p, r, true
+				break
+			}
+		}
+	}
+	if !ok {
+		return
+	}
+	os.Setenv("npm_config_prefix", prefix)
+	if registry != "" {
+		os.Setenv("npm_config_registry", registry)
+	}
+	log.Printf("[mcp-provision] 已注入 npm 全局 prefix=%s registry=%s (来源: 用户 .npmrc)",
+		prefix, registry)
 }
 
 // discoverNodeDirs 扫描常见 node 安装位置，返回含 node 可执行文件的目录列表（按优先级）。
@@ -140,6 +232,7 @@ type mcpProvisionDetect struct {
 	Message     string          `json:"message,omitempty"`
 	NodeSource  string          `json:"node_source,omitempty"` // path | fallback
 	NodeDir     string          `json:"node_dir,omitempty"`    // fallback 注入的目录
+	NpmPrefix   string          `json:"npm_prefix,omitempty"`  // npm root -g 的全局 node_modules（诊断用）
 }
 
 // mcpProvisionApply 应用（安装+保存+建立联系）响应。
@@ -260,6 +353,10 @@ func detectLocalMCP(ctx context.Context, transport, command string, args []strin
 	}
 	pkg, hasPkg := mcpNpmPackage(command, args)
 	d.Package = pkg
+	// 诊断：报告 npm 全局 node_modules 目录（服务上下文注入 prefix 后可肉眼核对落点）。
+	if root, err := npmGlobalRoot(ctx); err == nil {
+		d.NpmPrefix = root
+	}
 	if !hasPkg {
 		// 识别不到包名（非标准 npx 形态）：跳过安装判定，仅视为可启动。
 		d.Installed = true
