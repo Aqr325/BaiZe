@@ -114,7 +114,10 @@ server/scenario_decisions.log
 /baize.exe.new.sha256
 /baize.exe.pre-*
 /baize.exe.bak
+/baize.exe.bak-*
 /baize.exe~
+/_restart_baize_admin.ps1
+/baize-restart.log
 
 # e2e test data (task transcripts / fixtures, never committed)
 /data-e2e/

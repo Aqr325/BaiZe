@@ -227,6 +227,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	_ = os.MkdirAll(filepath.Join(dataDir, "transcripts"), 0o700)
 	_ = os.Chmod(filepath.Join(dataDir, "transcripts"), 0o700)
 
+	// Node 运行时 PATH 兜底：baize 以 Windows 服务（LocalSystem）运行时，进程 PATH 是系统
+	// 级 PATH，通常不含 node/npm/npx；而 stdio MCP 模板（cmd /c npx -y <pkg>）与 UI「一键
+	// 安装并建立联系」都依赖 node。此处扫描常见安装位置，把找到的 node 目录前缀进进程 PATH，
+	// 后续所有子进程（detect / apply / npx 拨号）自动继承，一处注入全局生效。
+	ensureNodeOnPath()
+
 	key, err := loadOrCreateJWTKey(keyDir, dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)

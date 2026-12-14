@@ -1499,6 +1499,10 @@ export interface MCPProvisionDetect {
   package?: string;
   installable: boolean;
   message?: string;
+  // node 运行时来源：path=进程 PATH 直接命中；fallback=服务上下文 PATH 无 node，
+  // 启动时扫描注入的目录（见 server/mcp_provision.go ensureNodeOnPath）。
+  node_source?: "path" | "fallback";
+  node_dir?: string;
 }
 
 // 一键安装并建立联系（POST /api/mcp-provision/apply）：

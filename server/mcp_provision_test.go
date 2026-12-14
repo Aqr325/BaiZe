@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -12,6 +13,47 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 )
+
+// 服务上下文（LocalSystem）的 PATH 常不含 node。ensureNodeOnPath 必须能扫描到
+// 常见安装位置并注入，让 detect/apply/npx 拨号在无 PATH 的场景下仍可用。
+func TestEnsureNodeOnPath(t *testing.T) {
+	orig := os.Getenv("PATH")
+	defer os.Setenv("PATH", orig)
+	defer func() { nodeInjectedFrom = "" }()
+
+	// 1. discoverNodeDirs 只返回真实存在的 node 目录。
+	for _, d := range discoverNodeDirs() {
+		if !hasNodeExe(d) {
+			t.Errorf("返回的目录无 node 可执行文件: %s", d)
+		}
+	}
+
+	// 2. PATH 原本有 node：不注入（返回空）。
+	if p, err := exec.LookPath("node"); err == nil && p != "" {
+		if d := ensureNodeOnPath(); d != "" {
+			t.Errorf("PATH 已有 node 却注入了: %s", d)
+		}
+	}
+
+	// 3. 模拟服务上下文（PATH 清空）：应注入并让 LookPath(node) 恢复可用。
+	os.Setenv("PATH", `C:\Windows\System32`)
+	nodeInjectedFrom = ""
+	d := ensureNodeOnPath()
+	if d == "" {
+		t.Skipf("本机未发现 Node 运行时，跳过注入断言")
+	}
+	if nodeInjectedFrom != d {
+		t.Errorf("nodeInjectedFrom=%q 期望 %q", nodeInjectedFrom, d)
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Errorf("注入后 LookPath(node) 仍失败: %v", err)
+	}
+	// 4. detect 报告 fallback 来源。
+	src, sdir := nodeRuntimeSource()
+	if src != "fallback" || sdir != d {
+		t.Errorf("nodeRuntimeSource 期望 fallback/%s，实际 %s/%s", d, src, sdir)
+	}
+}
 
 // 不变式：每个内置 stdio 模板的 npm 包都必须能一键安装（在 allowlist 内）。
 // 否则模板卡"一键安装并建立联系"会撞 not_installable，功能形同虚设。

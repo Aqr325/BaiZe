@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,6 +38,90 @@ var mcpInstallAllowlist = map[string]string{
 	"@modelcontextprotocol/server-everything":          "官方自检",
 }
 
+// nodeInjectedFrom 记录 ensureNodeOnPath 注入的 node 目录（""=进程 PATH 原本就有 node）。
+// 供 detect 报告 node 来源（path / fallback），也让日志能定位服务上下文缺 node 的问题。
+var nodeInjectedFrom string
+
+// ---------- Node 运行时解析（服务上下文 PATH 兜底） ----------
+//
+// 背景：baize 以 Windows 服务（LocalSystem）运行，其 PATH 是系统级 PATH，通常**不含**
+// node/npm/npx。而 stdio MCP 模板走 `cmd /c npx -y <pkg>`，拨号/安装都依赖 node。
+// 若服务 PATH 没有 node，UI「一键安装并建立联系」在真实部署里 100% 失败（detect 只会
+// 报"未检测到 Node 运行时"）。ensureNodeOnPath 在服务启动时扫描常见安装位置，把找到的
+// node 目录前缀进进程 PATH，所有子进程（detect/apply/npx 拨号）自动继承，一处注入全局生效。
+// 只读扫描固定系统位置，无注入风险；PATH 原本就有 node 时不做任何修改。
+
+// ensureNodeOnPath 若进程 PATH 找不到 node，则扫描常见安装位置并前缀到 PATH。
+// 返回注入的目录（""=PATH 原本已有 node 或没找到）。
+func ensureNodeOnPath() string {
+	if p, err := exec.LookPath("node"); err == nil && p != "" {
+		return "" // PATH 已有 node，无需注入
+	}
+	dirs := discoverNodeDirs()
+	if len(dirs) == 0 {
+		log.Printf("[mcp-provision] 警告: 未找到 Node 运行时，stdio MCP 无法拨号/安装")
+		return ""
+	}
+	d := dirs[0]
+	os.Setenv("PATH", d+string(os.PathListSeparator)+os.Getenv("PATH"))
+	nodeInjectedFrom = d
+	log.Printf("[mcp-provision] 服务 PATH 无 node，已注入运行时: %s", d)
+	return d
+}
+
+// discoverNodeDirs 扫描常见 node 安装位置，返回含 node 可执行文件的目录列表（按优先级）。
+// 覆盖：Program Files\nodejs、各用户 Tools\nodejs、WorkBuddy 管理的 node 版本目录。
+func discoverNodeDirs() []string {
+	var dirs []string
+	for _, pf := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
+		if pf == "" {
+			continue
+		}
+		d := filepath.Join(pf, "nodejs")
+		if hasNodeExe(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	users, _ := filepath.Glob(filepath.Join(os.Getenv("SystemDrive"), `\Users\*`))
+	for _, u := range users {
+		t := filepath.Join(u, "Tools", "nodejs")
+		if hasNodeExe(t) {
+			dirs = append(dirs, t)
+		}
+	}
+	// WorkBuddy 管理的 node 版本目录（如 ...\node\versions\22.23.4-6），按版本号降序。
+	var versions []string
+	for _, u := range users {
+		vs, _ := filepath.Glob(filepath.Join(u, ".workbuddy", "binaries", "node", "versions", "*"))
+		for _, v := range vs {
+			if hasNodeExe(v) {
+				versions = append(versions, v)
+			}
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(versions))) // 目录名带版本号，降序即新版本优先
+	dirs = append(dirs, versions...)
+	return dirs
+}
+
+// hasNodeExe 判断目录下存在 node 可执行文件（node.exe 或 node）。
+func hasNodeExe(dir string) bool {
+	for _, n := range []string{"node.exe", "node"} {
+		if st, err := os.Stat(filepath.Join(dir, n)); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeRuntimeSource 返回 detect 里报告的 node 来源（"path"|"fallback"|""）。
+func nodeRuntimeSource() (source, dir string) {
+	if nodeInjectedFrom != "" {
+		return "fallback", nodeInjectedFrom
+	}
+	return "path", ""
+}
+
 // mcpRuntimeInfo 运行时探测结果（node/npm 版本）。
 type mcpRuntimeInfo struct {
 	Node string `json:"node,omitempty"`
@@ -53,6 +138,8 @@ type mcpProvisionDetect struct {
 	Package     string          `json:"package,omitempty"`
 	Installable bool            `json:"installable"`
 	Message     string          `json:"message,omitempty"`
+	NodeSource  string          `json:"node_source,omitempty"` // path | fallback
+	NodeDir     string          `json:"node_dir,omitempty"`    // fallback 注入的目录
 }
 
 // mcpProvisionApply 应用（安装+保存+建立联系）响应。
@@ -165,6 +252,8 @@ func detectLocalMCP(ctx context.Context, transport, command string, args []strin
 		rt.NPM = strings.TrimSpace(out)
 	}
 	d := mcpProvisionDetect{Mode: "local", RuntimeOK: nodeOK, Runtime: rt}
+	src, sdir := nodeRuntimeSource()
+	d.NodeSource, d.NodeDir = src, sdir
 	if !nodeOK {
 		d.Message = "未检测到 Node 运行时（node/npm 不在 PATH）。请先安装 Node.js ≥ 18 后重试。"
 		return d
