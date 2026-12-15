@@ -62,8 +62,11 @@ if ($Binary) {
 } else {
   $patterns = @(
     (Join-Path $Dir 'baize.exe'),
+    (Join-Path $Dir 'artex.exe'),
     (Join-Path $Dir 'dist\windows\baize.exe'),
     (Join-Path $Dir 'dist\windows\baize-*.exe'),
+    (Join-Path $Dir 'dist\windows\artex.exe'),
+    (Join-Path $Dir 'dist\windows-amd64\artex.exe'),
     (Join-Path $Dir 'dist\amd64\baize.exe'),
     (Join-Path $Dir 'dist\baize.exe'),
     (Join-Path $Dir 'dist\amd64\baize')
@@ -108,10 +111,14 @@ if (Test-Path $cfgPath) {
   $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
   $db = $cfg.database
   if ($db) {
-    $dsn = "postgresql://$($db.username):$($db.password)@$($db.host):$($db.port)/$($db.name)"
+    # Old installers wrote "username"/"name"; the Go backend reads "user"/"dbname".
+    # Accept both so an existing config keeps working.
+    $dbUser = if ($db.user) { $db.user } else { $db.username }
+    $dbName = if ($db.dbname) { $db.dbname } else { $db.name }
+    $dsn = "postgresql://$($dbUser):$($db.password)@$($db.host):$($db.port)/$($dbName)"
     Write-Host "[+] Reusing existing config.json (not overwritten)"
     if ($db.host -eq '127.0.0.1' -and $db.port -eq 5432) {
-      $dsn = "postgresql://$($db.username):$($db.password)@localhost:$($db.port)/$($db.name)"
+      $dsn = "postgresql://$($dbUser):$($db.password)@localhost:$($db.port)/$($dbName)"
     }
   }
 }
@@ -160,10 +167,16 @@ if ($SkipDb -and -not $dsn) {
 if (-not $SkipDb -and $dsn) {
   $psql = Find-Psql
   if ($psql) {
-    $parts = $Matches
-    $dbUser = $parts['u']; $dbPass = $parts['p']; $dbHost = $parts['h']
-    $dbPort = if ($parts['port']) { $parts['port'] } else { '5432' }
-    $dbName = $parts['db']
+    # Parse the DSN explicitly. $Matches is only populated by the interactive
+    # -match above; when the DSN came from an existing config.json it is empty
+    # (or stale from an unrelated match), which produced an all-empty DSN here.
+    $m = [regex]::Match($dsn, '^postgres(?:ql)?://(?<u>[^:@]+)(?::(?<p>[^@]*))?@(?<h>[^:/]+)(?::(?<port>\d+))?/(?<db>[^?/]+)')
+    if (-not $m.Success) { throw "Cannot parse database DSN: $dsn" }
+    $dbUser = $m.Groups['u'].Value
+    $dbPass = $m.Groups['p'].Value
+    $dbHost = $m.Groups['h'].Value
+    $dbPort = if ($m.Groups['port'].Success) { $m.Groups['port'].Value } else { '5432' }
+    $dbName = $m.Groups['db'].Value
 
     Write-Host "[+] Ensuring database '$dbName' exists on $($dbHost):$($dbPort) ..."
     $env:PGPASSWORD = $dbPass
@@ -185,9 +198,10 @@ if (-not $SkipDb -and $dsn) {
         database = [ordered]@{
           host     = '127.0.0.1'
           port     = [int]$dbPort
-          name     = $dbName
-          username = $dbUser
+          user     = $dbUser
           password = $dbPass
+          dbname   = $dbName
+          sslmode  = 'disable'
         }
         server   = [ordered]@{ addr = '127.0.0.1:8787' }
         proxy    = ''

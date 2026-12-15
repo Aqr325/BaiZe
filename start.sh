@@ -15,7 +15,10 @@ set -u
 cd "$(dirname "$0")" || exit 1
 
 BIN=./baize
-[ -x "$BIN" ] || { echo "[baize] executable $BIN not found" >&2; exit 1; }
+# Release zips ship the binary as artex/artex.exe; locally built installs use
+# baize/baize.exe. Accept both so a fresh unpack works without renaming.
+[ -x "$BIN" ] || BIN=./artex
+[ -x "$BIN" ] || { echo "[baize] executable ./baize or ./artex not found" >&2; exit 1; }
 
 MAX_DELAY=60
 

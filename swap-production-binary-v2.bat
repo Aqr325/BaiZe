@@ -23,7 +23,13 @@ baizesvc.exe stop >nul 2>&1
 timeout /t 3 /nobreak >nul
 echo       stop issued.
 
-echo [2/6] Installing new binary...
+echo [2/6] Backing up old binary and installing new one...
+if exist "baize.exe" (
+  if not exist "baize.exe.pre-swap-backup" (
+    copy /Y "baize.exe" "baize.exe.pre-swap-backup" >nul
+    echo       Backup created: baize.exe.pre-swap-backup
+  )
+)
 if not exist "dist\windows\baize-v0.3.58.exe" (
     echo [ERROR] Missing dist\windows\baize-v0.3.58.exe
     pause

@@ -16,8 +16,9 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 set "BIN=baize.exe"
+if not exist "%BIN%" set "BIN=artex.exe"
 if not exist "%BIN%" (
-	echo [baize] executable %BIN% not found 1>&2
+	echo [baize] executable baize.exe / artex.exe not found 1>&2
 	exit /b 1
 )
 
