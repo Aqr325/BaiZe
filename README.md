@@ -42,15 +42,17 @@
 
 | 方式 | 状态 | 说明 |
 |---|---|---|
-| **源码编译** | ✅ 已实测 | `go build ./cmd/baize`，v0.3.58 实测跑通 |
-| **Release 二进制** | ✅ 已实测 | `baize` / `baize.exe` 可独立启动 |
+| **源码编译** | ✅ 已实测 | `go build -tags embedui -o baize ./cmd/baize`，已实测跑通 |
+| **Release 程序包** | ✅ 已实测 | `artex-<ver>-<os>-<arch>.zip`，包内 `artex`（可改名 `baize`），两种名字都能启动 |
 | **Docker Compose** | ✅ 已修复 | `build.sh` 已指向 `./cmd/baize`（本机未跑 Docker 实测） |
 | **一键脚本 `install.sh`** | ✅ 已修复 | Linux/macOS 一键；①全 Docker ②本地编译两条路，产物 `./baize` |
-| **一键脚本 `install.bat`** | ✅ 新增 | Windows 双击；UAC 提权 → `install.ps1` 找二进制/建库/写配置/起服务/健康自检 |
+| **一键脚本 `install.bat`** | ✅ 已提供 | Windows 双击；UAC 提权 → `install.ps1` 找二进制/建库/写配置/起服务/健康自检 |
 
-> **fork 遗留问题已修（v0.3.58）**：入口从 `cmd/artex` 改为 `cmd/baize` 后，`install.sh` / `update.sh` / `start.sh` / `start.bat` 的**产物名与查找名**已同步为 `baize`。
+> **fork 遗留命名说明**：入口已从 `cmd/artex` 改为 `cmd/baize`，`install.sh` / `update.sh` 编译产物为 `baize`。但 **Release 程序包与页面一键更新仍沿用 `artex-` 命名**（详见[方式二](#方式二预编译程序包-releases--已实测)与[常见运维](#常见运维)），这是刻意保留的：发布链与更新链共用同一个资产名，改一处就要同步改 CI 和 `selfupdate`。
 >
-> ⚠️ 不要再对这几个脚本做通杀 `artex`→`baize` 的 `sed`：`docker-compose.yml` 里的服务名仍是 `artex` / `artex-runner` / `artex-worker` / `artex-egress-proxy`，脚本里引用这些服务名的行必须原样保留，否则会打断 Docker 部署。
+> `start.sh` / `start.bat` 同时接受 `baize` 与 `artex` 两种可执行文件名（优先 `baize`），所以 Release 包解压出来不重命名也能跑。
+>
+> ⚠️ 不要再对脚本做通杀 `artex`→`baize` 的 `sed`：`docker-compose.yml` 的服务名 `artex` / `artex-runner` / `artex-worker` / `artex-egress-proxy`、Release 资产名 `artex-<ver>-...`、以及 `selfupdate` 的包内提取目标 `artex` 都必须原样保留，否则会同时打断 Docker 部署和在线更新。
 
 ### 方式一：源码编译（推荐 · 已实测）
 
@@ -68,16 +70,25 @@ CGO_ENABLED=0 go build -tags embedui -o baize ./cmd/baize
 > `export PATH="$PWD/.toolchain/go/bin:$PATH"`（Linux/macOS）或 `set PATH=%CD%\.toolchain\go\bin;%PATH%`（Windows），
 > 再执行上面的 `go build`，否则第一步就 `command not found`。
 
-### 方式二：预编译二进制（Releases · 已实测）
+### 方式二：预编译程序包（Releases · 已实测）
 
-到 [Releases](https://github.com/Aqr325/BaiZe/releases) 下载对应平台产物（`baize` / `baize.exe`），直接运行：
+到 [Releases](https://github.com/Aqr325/BaiZe/releases) 下载对应平台的 `artex-<版本>-<os>-<arch>.zip`（版本不带 `v` 前缀；提供 linux/darwin 的 amd64/arm64 与 windows-amd64），连同 **`SHA256SUMS`** 一起下载并校验：
 
 ```bash
-cp config.example.json config.json   # 填好 database 连接
-./baize -addr 127.0.0.1:8787 -proxy ""     # → http://127.0.0.1:8787
+# Linux 示例（把 0.3.60 换成实际发布版本）
+curl -fsSLO https://github.com/Aqr325/BaiZe/releases/download/v0.3.60/artex-0.3.60-linux-amd64.zip
+curl -fsSLO https://github.com/Aqr325/BaiZe/releases/download/v0.3.60/SHA256SUMS
+sha256sum -c SHA256SUMS 2>&1 | grep 'artex-0.3.60-linux-amd64.zip'   # → OK
+unzip artex-0.3.60-linux-amd64.zip && cd artex-0.3.60-linux-amd64
+cp config.example.json config.json  # 填好 database 连接
+./start.sh                          # 守护循环拉起；也可直接 ./baize -addr 127.0.0.1:8787 -proxy ""
 ```
 
-> ✅ **`start.sh` / `start.bat` 已改回 `baize` / `baize.exe`，可以直接用**（它们带异常退出的自动重启循环，生产环境推荐）。产物名与 `./cmd/baize` 入口现已一致。
+包内二进制名为 `artex`（Windows 为 `artex.exe`）；`start.sh` / `start.bat` 同时接受 `artex` 与 `baize`，**不重命名也能直接跑**。想要本地编译产物同名 `baize` 时，手动 `mv artex baize` 即可。
+
+> ✅ **生产环境推荐用包内 `start.sh` / `start.bat`**：它们带异常退出的自动重启循环，并且是页面一键更新后能把进程拉回来的官方入口（更新会以退出码 `75` 请求重启）。直接跑裸二进制的话，在线更新暂存完成后没人重新拉起，需要你手动启动。
+>
+> ⚠️ 校验和只覆盖 zip。解压后请把 `SHA256SUMS` 与 zip 留作核对；卸载/换版本时一并清理。
 
 ### 方式三：Docker Compose（✅ 构建路径已指向 `./cmd/baize`）
 
@@ -109,7 +120,7 @@ git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
 3. 复用已有 `config.json`（**绝不覆盖**），否则提示输入 DSN 并自动 `CREATE DATABASE`；
 4. 生成的 `config.json` 用 ACL 收敛到当前用户；
 5. 有 `start.bat` 就借它起（带异常退出的自动重启循环），否则直接后台拉起；
-6. 轮询 `http://127.0.0.1:8787/healthz` 最多 30 秒，拿到任意 HTTP 响应（含 401）即判为服务已起。
+6. 轮询 `http://127.0.0.1:8787/api/health` 最多 30 秒，拿到任意 HTTP 响应（含 401）即判为服务已起。**不是 `/healthz`**——该路径并不存在，SPA fallback 会假返回 200，误报"安装成功"。
 
 可选开关：`install.bat -Autostart`（写 Startup 快捷方式开机自启）、`-SkipDb`（不动 PostgreSQL）、`-Binary "C:\path\to\baize.exe"`。
 
@@ -311,7 +322,24 @@ curl -s http://127.0.0.1:8787/api/health     # → {"ok":true}
 curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/version   # 需鉴权
 ```
 
-**升级**只换程序、不动数据（Postgres 数据卷、`./data`、`./skills` 保留）。数据库迁移无需手动执行——每次启动幂等重跑 `schema.sql`。注意：内置 Playbook 模板由 `task_playbooks_v1` 批次 flag 门控，**只插入一次**，用户删除/改名的模板不会被升级"复活"（见[内置任务模板](#内置任务模板)）。推荐**页面一键更新**（系统配置 → 版本与更新）：下载发布包 → 比对 `SHA256SUMS` → `-h` 冒烟测试 → 暂存 `baize.new` → `start.sh` 重拉换装。
+### 升级与回滚
+
+升级只换程序、不动数据（Postgres 数据卷、`./data`、`./keys`、`./skills` 保留）。数据库迁移无需手动执行——每次启动幂等重跑 `schema.sql`。注意：内置 Playbook 模板由 `task_playbooks_v1` 批次 flag 门控，**只插入一次**，用户删除/改名的模板不会被升级"复活"（见[内置任务模板](#内置任务模板)）。
+
+**两条更新链路，按部署方式二选一：**
+
+| 部署方式 | 更新入口 | 实际动作 |
+|---|---|---|
+| Release 程序包 / 本地二进制（裸机） | **页面一键更新**：系统配置 → 版本与更新 → 检查更新 / 立即更新 | 后端查 `Aqr325/BaiZe` 最新 Release → 下载 `artex-<ver>-<os>-<arch>.zip` → 比对 `SHA256SUMS` → `-h` 冒烟测试 → 暂存 `<当前exe名>.new` → 进程以 `75` 退出 → `start.sh`/`start.bat` 重拉 → 启动时换装 |
+| 源码 checkout | **`./update.sh`**（或 `git pull` 后 `docker compose up -d --build`） | 先 `git pull --ff-only` → ①重建 Docker 镜像并重建 `artex`/`artex-runner` 容器，或 ②`npm ci` + 前端静态导出 + `go build -tags embedui -o baize ./cmd/baize` |
+
+**页面一键更新的关键点**（逻辑全在 `selfupdate/`，守护脚本只按退出码重启）：
+
+- **资产命名**：固定找 `artex-<版本>-<os>-<arch>.zip`（不带 `v`），zip 内取 `artex`/`artex.exe`，按当前可执行文件名暂存为 `baize.new` / `baize.new.exe`；校验文件固定为 `SHA256SUMS`。当前版本带后缀（`dev`、`git describe` 结果）时**禁用**一键更新，避免正式版覆盖开发构建。
+- **三次启动完成换装**：①旧版下载校验、暂存、退出 `75`；②守护脚本重拉旧版，启动时校验+冒烟+换装（当前版备份为 `baize.old`），再退 `75`；③重拉已是新版，稳定运行 30 秒后清除 `baize.upgrade.json` 标记。
+- **自动回滚**：换装后连续 3 次启动失败，自动把 `baize.old` 换回；也可在「版本与更新」点手动回滚（前提是存在 `baize.old`）。暂存件校验/冒烟不过则直接丢弃，继续跑旧版。
+- **Docker 例外**：容器内换装写的是容器可写层，`docker compose up -d` 重建容器会退回镜像内版本——这是预期行为，此时用 `./update.sh` 拉新镜像即可。前端会据此提示。
+- **守护脚本退出码**：`0`=用户正常停止（退出循环）、`75`=请求重拉（不计崩溃退避）、其余=异常退出（指数退避重启，上限 60 秒）。所以**必须经 `start.sh`/`start.bat` 启动**在线更新才能闭环。
 
 **真机验证（Linux）**：`tools/verify-landlock/verify-landlock.sh`（内核 ≥5.13 landlock 检查）；`tools/tsecbench/fence_off.sh`（围栏一键全关 + 自检回读）；`tools/tsecbench/tsec_probe.py`（TSecBench 链路探针）；`tools/tsecbench/bench_orchestrate.py`（VPN 重连 + 容器上限管理跑分编排）；`tools/tsecbench/build-linux.sh`（静态交叉编译）。
 
@@ -339,7 +367,9 @@ curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/version   #
 | Agent 连不上目标 | 检查出网白名单 `egress_allowlist`（空白=关闭）；目标是否在 `task_scope` 授权内 |
 | 想要多模型分工 | 用角色路由：`chat`/`task`/`agent` 各绑不同 profile（`PUT /api/llm/roles`） |
 | Token 消耗过快 | 开启多通道轮询 + 单意图成本预算闸；用便宜模型跑侦察 |
-| 更新后起不来 | 检查 `start.sh` 退出码（`selfupdate` 协议）；确认 `baize.new` 可执行 |
+| 更新后起不来 | 看启动日志的 `[update]` 行：连续 3 次失败会自动回滚到 `baize.old`；没回滚就手动把 `baize.old` 改回 `baize`。确认是经 `start.sh` 启动（退出码 `75` 才能触发重拉换装） |
+| 页面点了更新没反应 / 提示"非正式版本" | 当前版本是 `dev` 或带后缀的构建（源码直接编译），一键更新被刻意禁用；改用 `./update.sh` 或 Release 包重装 |
+| 页面一键更新报"程序目录不可写" | 二进制放在系统目录或非 root 运行。给目录写权限，或改用 `./update.sh` 手动升级 |
 | 局域网其他机器能访问后台 | 默认绑 `:8787` 全网卡，请启用 Basic Auth 或改 `-addr 127.0.0.1:8787` |
 | 要参加 TSecBench 评测 | 用 `tools/tsecbench/fence_off.sh` 关围栏 → `tsec_probe.py all` 验链路 → `bench_orchestrate.py` 跑分 |
 
@@ -353,6 +383,7 @@ curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/version   #
 - 漏洞库驱动挖洞：`docs/漏洞库驱动挖洞.md`
 - 单域名渗透操作动线：`docs/白泽单域名渗透操作动线-2026-12-04.md`
 - 架构：`docs/ARCHITECTURE.md` · 运维：`docs/OPS.md` · 沙箱：`docs/SANDBOX.md`
+- 一键安装参考：`INSTALL.md`（Docker / 二进制 / 源码三路径与排障）
 - 本地 systemd 部署：`docs/local-systemd-deployment.md`
 - 证据链方法论：`docs/evidence-chain-methodology.md`
 - 三道观测闸门：`docs/智能体安全-白泽三道观测闸门.md`

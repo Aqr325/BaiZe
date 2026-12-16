@@ -1,26 +1,34 @@
-# ARTEX operations
+# BaiZe operations
+
+This fork of ARTEX is published as `Aqr325/BaiZe`. The Go entry point is `./cmd/baize`
+and locally built binaries are named `baize`; Docker Compose service names and Release
+assets intentionally keep the `artex` prefix (see the naming note in the README).
 
 ## 1. Startup
 
 Docker (recommended):
 
 ```bash
-cp .env.example .env          # set POSTGRES_PASSWORD; optionally an LLM key
+cp .env.example .env          # set POSTGRES_PASSWORD and ARTEX_RUNNER_TOKEN; optionally an LLM key
 docker compose up -d --build
-docker compose logs artex | grep "Setup token"
+docker compose logs artex | grep -i "setup token"
 ```
 
 Open `http://localhost:8787`. The first visit to `/setup` asks for the one-time setup
 token printed at startup (`[auth] no admin password is set. Setup token for the /setup
-page: ...` in `server/auth.go`).
+page: ...` in `server/auth.go`). Admin username is `ARTEX`.
 
 From source (no embedded UI):
 
 ```bash
-go run ./cmd/artex                       # backend only, 127.0.0.1:8787
+go run ./cmd/baize                       # backend only, 127.0.0.1:8787
 cd web && npm run dev                    # UI on :5173, /api proxied to the backend
 # or: ./dev.sh                           # both, plus the traffic proxy on :8788
 ```
+
+Release / one-click installs should start via `./start.sh` / `start.bat`: the in-app
+updater signals restart with exit code `75`, which only the guardian scripts handle.
+See the "升级与回滚" section in the README for the full update flow.
 
 The process prints one `[config] snapshot {...}` line at startup. It is the authoritative
 record of the effective configuration: config path, DSN source and **redacted** DSN,

@@ -1,6 +1,6 @@
 # 白泽 BaiZe · Linux 命令行安装并启动 Web 界面
 
-> 基线：**v0.3.58** · 仓库 `Aqr325/BaiZe` · AGPL-3.0
+> 基线：**v0.3.60**（按实际 Release 调整）· 仓库 `Aqr325/BaiZe` · AGPL-3.0
 > 目标：在**一台 Linux 服务器/虚机**上，用命令行从零装好 PostgreSQL + 白泽二进制，`systemd` 常驻，浏览器打开 **http://127.0.0.1:8787** 看到 Web 界面。
 > ⚠️ **合规红线**：仅限你拥有或已获书面授权、且**不承载真实生产数据**的隔离环境。严禁对线上系统实际测试。
 
@@ -17,7 +17,9 @@
 | 数据库 | PostgreSQL，库/用户 `artex` |
 | 密钥目录 | `/opt/artex/keys`（`ARTEX_JWT_KEY_DIR`） |
 
-> **本 fork 注意**：入口已重命名为 `cmd/baize`、产物为 `baize`。仓库里 `build.sh`/`install.sh`/`update.sh`/`start.sh` 仍指向 `./cmd/artex`（`cmd/artex/` 现为空目录）——**本教程一律用 `baize`，不要跑 `./install.sh`**（会报 `no Go files in ./cmd/artex`）。
+> **本 fork 命名说明**：入口已重命名为 `cmd/baize`，`build.sh`/`install.sh`/`update.sh` 的产物都是 `baize`，`./install.sh` 可以正常跑（本地编译选 ② 时产出 `./baize`）。
+> 但 **Release 程序包仍沿用 `artex-` 命名**：包为 `artex-<版本>-<os>-<arch>.zip`、包内二进制为 `artex`/`artex.exe`，页面一键更新找的也是这个资产名。`start.sh`/`start.bat` 同时接受 `baize` 与 `artex`，所以 Release 包解压后不改名也能用。
+> ⚠️ 不要对脚本做通杀 `artex`→`baize` 的 `sed`：Docker 服务名、Release 资产名、`selfupdate` 包内提取目标都必须保留 `artex`。
 
 ---
 
@@ -108,13 +110,24 @@ sudo install -o root -g artex -m 0755 baize /opt/artex/baize
 sudo cp -r skills /opt/artex/skills && sudo chown -R artex:artex /opt/artex/skills
 ```
 
-### 5.2 方式 B：Release 二进制（已实测）
+### 5.2 方式 B：Release 程序包（已实测）
+
+Release 提供的是 zip 程序包（不是裸二进制），资产名 `artex-<版本>-<os>-<arch>.zip`，并附 `SHA256SUMS`：
 
 ```bash
-# 下载 v0.3.58 Linux 产物（版本号按实际 Release 调整）
-curl -fsSL -o /tmp/baize https://github.com/Aqr325/BaiZe/releases/download/v0.3.58/baize-linux-amd64
-sudo install -o root -g artex -m 0755 /tmp/baize /opt/artex/baize
+# 版本号按实际 Release 调整（这里用 0.3.60 示例，注意资产名不带 v、二进制名是 artex）
+VER=0.3.60
+cd /tmp
+curl -fsSLO "https://github.com/Aqr325/BaiZe/releases/download/v${VER}/artex-${VER}-linux-amd64.zip"
+curl -fsSLO "https://github.com/Aqr325/BaiZe/releases/download/v${VER}/SHA256SUMS"
+sha256sum -c SHA256SUMS 2>&1 | grep "artex-${VER}-linux-amd64.zip"   # → OK 才继续
+unzip "artex-${VER}-linux-amd64.zip" && cd "artex-${VER}-linux-amd64"
+# 包内二进制叫 artex，安装为 /opt/artex/baize（也可沿用 artex，两种名字 start.sh 都认）
+sudo install -o root -g artex -m 0755 artex /opt/artex/baize
+sudo cp -r skills /opt/artex/skills && sudo chown -R artex:artex /opt/artex/skills
 ```
+
+> ⚠️ 若以 systemd 直接拉起 `/opt/artex/baize`（如第 7 节的 unit），**页面一键更新仍能工作**：它按当前可执行文件名推导 `baize.new`/`baize.old`，但换装后由谁重起取决于你的 unit——systemd 的 `Restart=on-failure` 对退出码 `75` 也按失败处理并重启，链路可闭环。若想完全走守护脚本协议，把 unit 的 `ExecStart` 指向 `/opt/artex/start.sh`。
 
 ---
 
