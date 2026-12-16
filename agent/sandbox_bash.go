@@ -264,11 +264,29 @@ func sandboxHomeDir(tc *actool.ToolContext) string {
 
 // sandboxShellCmd 复刻 SDK shellCmd：Windows 用 PowerShell -NoProfile -NonInteractive
 // -Command（用户 profile 不能注入 banner/prompt、无人值守不挂起），Unix 用 bash -c。
+//
+// Linux 必须返回 bash 的绝对路径：沙箱前台在 Linux 走 self-reexec
+// （cmd.Path=自身 exe，args 前置 "__sandbox__" -- <原 cmd.Path>），子进程最后
+// syscall.Exec(target) 直接 syscall，不经 PATH 查找。若 target 是裸 "bash"，
+// execve("bash") 会 ENOENT（"[sandbox] exec bash: no such file or directory"），
+// Bash 工具在 Linux 容器/主机上全部失败。这里先定位绝对路径（优先 /bin/bash，
+// 再 PATH 查找，最后 os.Executable 同目录之外的常见路径兜底）。
 func sandboxShellCmd() (string, []string) {
 	if runtime.GOOS == "windows" {
 		return "powershell", []string{"-NoProfile", "-NonInteractive", "-Command"}
 	}
-	return "bash", []string{"-c"}
+	for _, cand := range []string{"/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"} {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand, []string{"-c"}
+		}
+	}
+	if p, err := exec.LookPath("bash"); err == nil {
+		if abs, aerr := filepath.Abs(p); aerr == nil {
+			return abs, []string{"-c"}
+		}
+		return p, []string{"-c"}
+	}
+	return "/bin/bash", []string{"-c"}
 }
 
 // sandboxShort 复刻 SDK short：命令截断为紧凑单行标签。

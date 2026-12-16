@@ -206,6 +206,17 @@ func runSandboxChild(args []string) int {
 		}
 	}
 
+	// syscall.Exec 不经 PATH 查找：target 若为裸命令名（如 "bash"），先解析成
+	// 绝对路径，否则 execve 返回 ENOENT（[sandbox] exec bash: no such file or directory）。
+	if !strings.ContainsRune(target, '/') {
+		if lp, lerr := exec.LookPath(target); lerr == nil {
+			if abs, aerr := filepath.Abs(lp); aerr == nil {
+				target = abs
+			} else {
+				target = lp
+			}
+		}
+	}
 	if err := syscall.Exec(target, rest, os.Environ()); err != nil {
 		fmt.Fprintf(os.Stderr, "[sandbox] exec %s: %v\n", target, err)
 		return 1
