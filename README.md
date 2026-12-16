@@ -186,6 +186,7 @@ git clone https://github.com/Aqr325/BaiZe.git baize && cd baize
 | **漏洞去重合并** | 多键去重（cve/root/endpoint/param 强键 + asset_class/name 弱键），`merge_count` 计数、来源进 `finding_updates` 时间线、证据并集保留；跨任务默认不重复打扰（可关） |
 | **写回守卫** | `record_fact`/`report_finding` 锚定非本任务自有范围资产时直接拒绝（own/source/foreign 三分类） |
 | **成本闸** | 单意图共享成本预算，超限即停；LLM 单次调用超时保护 + 可配置重试 |
+| **成本精简（lean）** | `BAIZE_LEAN=1` 开启（`BAIZE_LEAN=0` 回退完整模式）：工具白名单 / 输出截断 / 态势 overview 精简 / 目标直落免 LLM / 规划节流 / 报告不自动触发，同一样本 LLM token 降 77.4% 且不降解题能力 |
 
 ---
 
@@ -382,7 +383,8 @@ curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/version   #
 | 任务不推进 | 确认 LLM 通道已配置且能连通；看任务详情的 activity 是否有模型报错 |
 | Agent 连不上目标 | 检查出网白名单 `egress_allowlist`（空白=关闭）；目标是否在 `task_scope` 授权内 |
 | 想要多模型分工 | 用角色路由：`chat`/`task`/`agent` 各绑不同 profile（`PUT /api/llm/roles`） |
-| Token 消耗过快 | 开启多通道轮询 + 单意图成本预算闸；用便宜模型跑侦察 |
+| Token 消耗过快 | 开启多通道轮询 + 单意图成本预算闸；用便宜模型跑侦察；需要极致省成本时开 `BAIZE_LEAN=1` |
+| 想对照 lean 模式排障 | 设 `BAIZE_LEAN=0` 一键回退全量工具/全量输出/LLM 目标拆解，复现完整模式（同一样本 20 次调用 / 459,205 tok） |
 | 更新后起不来 | 看启动日志的 `[update]` 行：连续 3 次失败会自动回滚到 `baize.old`；没回滚就手动把 `baize.old` 改回 `baize`。确认是经 `start.sh` 启动（退出码 `75` 才能触发重拉换装） |
 | 页面点了更新没反应 / 提示"非正式版本" | 当前版本是 `dev` 或带后缀的构建（源码直接编译），一键更新被刻意禁用；改用 `./update.sh` 或 Release 包重装 |
 | 页面一键更新报"程序目录不可写" | 二进制放在系统目录或非 root 运行。给目录写权限，或改用 `./update.sh` 手动升级 |
