@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -291,6 +292,13 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 	var want []*db.AgentTrigger
 	for _, tr := range triggers {
 		if tr.OnToolCall && len(tr.ToolNames) > 0 {
+			// lean 成本精简：report_finding 自动触发的「报告撰写」agent 默认不跑——
+			// /api/report 的 Markdown 直接由 findings 渲染（不依赖 reporter），
+			// 每次触发都是一整轮 LLM 调用（31 工具 schema）。调用方也会把该触发器置 disabled，
+			// 这里再兜一层：即使没配成功、或旧库残留 enabled=true，也不会烧这笔调用。
+			if agent.LeanOn() && tr.AgentKey == "reporter" {
+				continue
+			}
 			want = append(want, tr)
 		}
 	}

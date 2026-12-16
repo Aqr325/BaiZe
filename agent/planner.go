@@ -348,6 +348,10 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 func plannerSystem(goal, dataDir, workDir string, taskID int64) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr(), TaskID: taskID})
+	if LeanOn() {
+		// lean：vuln_lookup / knowledge_lookup 不在工具白名单里，对应的硬约束块一并去掉。
+		return body + artifactSpec(workDir)
+	}
 	return body + artifactSpec(workDir) + vulnIntelPromptBlock
 }
 
@@ -385,6 +389,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
 	tools, def, cleanup := AugmentTools(ctx, "planner", base)
 	defer cleanup()
+	// 成本精简：planner 默认 45 个工具 ≈ 35KB schema（单次 ≈ 8.8K token），
+	// lean 模式只保留 prompt 正文真正引用的规划工具（add_intent/graph_overview/list_*/prove_goal…）。
+	if allow := LeanAllowlist("planner"); allow != nil {
+		tools = FilterLeanTools(tools, allow)
+		StripDeferred(&def)
+	}
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
@@ -423,22 +433,24 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
-		EnableWebFetch:  true, // 走记录代理留痕；载入代理 CA 验证 MITM 重签的 HTTPS 证书
+		EnableWebFetch:  !LeanOn(), // 走记录代理留痕；lean 模式（竞赛无公网）不挂 WebFetch，省 schema
 		WebFetchProxy:   proxyAddr,
 		WebFetchCACert:  p.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:    p.webSearch.Enabled && p.webSearch.Backend != "deepseek",
-		WebSearchBackend:   p.webSearch.Backend,
-		BraveSearchAPIKey:  p.webSearch.BraveKey,
-		TavilySearchAPIKey: p.webSearch.TavilyKey,
-		WebSearchProxy:     p.webSearch.Proxy,
-		BashEnv:            proxyEnv(proxyAddr, p.proxyCACert), // Bash 子命令默认走代理+信任 CA
-		WorkingDir:         taskDir,                            // 本任务工作目录 <workDir>/tasks/<taskID>
-		ToolOutputDir:      cmdOutDir(taskDir),
-		MaxTurns:           p.maxTurns, // 0 = unlimited (configurable in agent management)
-		MaxDuration:        maxDur,     // 0=不限;有 deadline 时=距 deadline 剩余
-		Compaction:         compactionConfig(p.compactionWindow()),
+		EnableWebSearch:        p.webSearch.Enabled && p.webSearch.Backend != "deepseek",
+		WebSearchBackend:       p.webSearch.Backend,
+		BraveSearchAPIKey:      p.webSearch.BraveKey,
+		TavilySearchAPIKey:     p.webSearch.TavilyKey,
+		WebSearchProxy:         p.webSearch.Proxy,
+		BashEnv:                proxyEnv(proxyAddr, p.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		WorkingDir:             taskDir,                            // 本任务工作目录 <workDir>/tasks/<taskID>
+		ToolOutputDir:          cmdOutDir(taskDir),
+		MaxToolOutputChars:     LeanMaxToolOutput(), // lean 模式下调低工具输出上限（完整输出落盘可回查）
+		MaxTurns:               p.maxTurns,          // 0 = unlimited (configurable in agent management)
+		DisableBackgroundTasks: LeanOn(),            // lean 模式不需要后台任务管理工具家族
+		MaxDuration:            maxDur,              // 0=不限;有 deadline 时=距 deadline 剩余
+		Compaction:             compactionConfig(p.compactionWindow()),
 		// 跨唤醒共享的规划待办：让串行链在多轮之间保留（session 是新的，store 不是）。
 		Todos: p.todoFor(ts.ID()),
 		// 命中【本轮】步数预算→ SDK 跑收尾:把本轮已想清楚的结论落地(该派的 add_intent、

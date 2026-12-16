@@ -331,7 +331,25 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string, taskID int64) strin
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + vulnIntelPromptBlock
+	// lean 模式下 traffic_* 与 vuln_lookup/knowledge_lookup 都在 allowlist 之外，
+	// 对应的说明块也一并去掉（不提示模型去调已经不存在的工具）。
+	out := body
+	if LeanOn() {
+		// lean 模式下 insert_assets 不在工具白名单里、traffic_*/vuln_lookup 也不在：
+		// 把提示词里对应的写回方式改写成 record_fact，并去掉工具说明块，避免模型去调不存在的工具。
+		out = strings.Replace(out,
+			"- **新资产/资源 → insert_assets（资产图）**：子域 / service / endpoint / 指纹 / 凭据 等一切资产【本身】。**这里只登记资产；探索结论/判断不写这里，用 record_fact。**",
+			"- **资产/资源发现也写 record_fact（传 intent_id）**：子域 / service / endpoint / 指纹 / 凭据 等并入事实的 summary/detail（lean 模式不单独登记资产）。", 1)
+		out = strings.Replace(out, "**边发现边写回**（写进图才算数，脑子/文字里的不算；每得一个结果立刻写，别攒到最后被步数耗尽丢掉）。三种写回，别串图：",
+			"**边发现边写回**（写进图才算数，脑子/文字里的不算；每得一个结果立刻写，别攒到最后被步数耗尽丢掉）。两种写回，别串图：", 1)
+		out += workerArtifactSpec(runDir)
+		return out
+	}
+	out += workerTrafficBlock(caCert != "")
+	out += vulnIntelPromptBlock
+	// artifactSpec 带本次意图的 runDir（per-run 易变量）→ 放最后，前面的静态块可跨意图复用缓存前缀。
+	out += workerArtifactSpec(runDir)
+	return out
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -424,6 +442,12 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
+	// 成本精简：只保留 allowlist 内的工具，并去掉 skill/MCP 延迟工具接线（详见 lean.go）。
+	lean := LeanOn()
+	if allow := LeanAllowlist("worker"); allow != nil {
+		tools = FilterLeanTools(tools, allow)
+		StripDeferred(&def)
+	}
 
 	// 意图是 worker 的【唯一职责、贯穿整个 run 的不变量】→ 连同启动指令、意图锚定的目标资产
 	// 原始数据一起放进 system prompt：system 每次 run 都重新拼一遍、绝不会被 compaction 压掉，
@@ -484,7 +508,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		PermissionMode:  permission.ModeBypass,
 		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
 		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
-		EnableWebFetch: true,
+		// lean 模式：竞赛容器无公网，WebFetch 只会白占 schema（且内网靶机用 Bash/curl 更直接）。
+		EnableWebFetch: !lean,
 		WebFetchProxy:  proxyAddr,
 		WebFetchCACert: w.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
@@ -506,12 +531,17 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// 因步数=夹逼窗口内步数先耗尽→回落 per-run 词。非 clamped 维持纯 per-run。
 		Settlement: settle,
 		// large tool output spills to cmd-output/ with a head + pointer (SDK tool.Capture);
-		// full output preserved on disk. 截断上限用 SDK 默认(30000 字符)。
-		ToolOutputDir: cmdOutDir(runDir),
-		Compaction:    compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
-		Todos:         actool.NewTodoStore(),                  // 会话级临时待办（TodoWrite），纯规划用，退出即丢
-		NonStreaming:  w.nonStreaming(),                       // 该 profile 选非流式时走 Provider.Complete
-		MaxTokens:     w.maxTokens(),                          // 0 = 不发上限,由服务端默认值决定
+		// full output preserved on disk. 截断上限：lean 模式下调（BAIZE_MAX_TOOL_OUTPUT），
+		// 否则用 SDK 默认(30000 字符)。
+		ToolOutputDir:      cmdOutDir(runDir),
+		MaxToolOutputChars: LeanMaxToolOutput(),
+		Compaction:         compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
+		// lean 模式不给 TodoWrite（worker 单意图短程执行用不上，省 schema）；后台任务管理工具家族
+		// （TaskOutput/TaskStop/TaskList/Monitor）在竞赛里也无用（Bash 是前台同步执行），一并关闭。
+		Todos:                  leanTodos(lean),
+		DisableBackgroundTasks: lean,
+		NonStreaming:           w.nonStreaming(), // 该 profile 选非流式时走 Provider.Complete
+		MaxTokens:              w.maxTokens(),    // 0 = 不发上限,由服务端默认值决定
 	}
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks

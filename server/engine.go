@@ -927,6 +927,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	defer heartbeat.Stop()
 
 	// runRound 跑一轮规划(含 debounce 合并 + 各 guard)。src 仅用于日志区分触发来源。
+	var lastPlan time.Time // 上次规划轮开始时间（成本节流用，见 BAIZE_PLANNER_MIN_INTERVAL）
 	runRound := func(src string) {
 		// debounce: coalesce a burst of changes into one planning round
 		timer := time.NewTimer(e.debounce)
@@ -936,6 +937,20 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			case <-t.notify:
 			case <-timer.C:
 				break drain
+			}
+		}
+		// 成本节流（BAIZE_PLANNER_MIN_INTERVAL，lean 默认 20s）：worker 写回/finding 会在秒级
+		// 连续唤醒 planner，每轮都是整份系统提示 + 工具 schema + 态势图。把两次规划轮隔开，
+		// 产出不受影响（worker 仍在执行，触发事件在 drainTriggers 里累积合并），调用次数大幅下降。
+		if minGap := agent.LeanPlannerInterval(); minGap > 0 && !lastPlan.IsZero() {
+			if wait := time.Until(lastPlan.Add(minGap)); wait > 0 {
+				th := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					th.Stop()
+					return
+				case <-th.C:
+				}
 			}
 		}
 		planner, _ := e.snapshotFor(t)
@@ -1005,6 +1020,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// coalesces a burst; empty for time/heartbeat wakes).
 		triggers := t.drainTriggers()
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
+		lastPlan = time.Now()
 		e.BeginLLMCall(t.ID)
 		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
 		e.EndLLMCall(t.ID)

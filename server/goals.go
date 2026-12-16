@@ -434,6 +434,16 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	if t == nil {
 		return nil
 	}
+	// 成本精简（BAIZE_LEAN=1 / BAIZE_GOALS_LLM=0）：不调用 LLM 拆解，直接以原始任务目标落单目标。
+	// 竞赛题的目标就是「拿到 flag」，拆解成多条子目标没有增量信息，却要花 2 次 LLM 调用（每次带
+	// 整套工具 schema）；落原始目标后的引擎流程（首意图 seed、planner、worker、判定）完全不变。
+	if agent.LeanGoalsDirect() {
+		specs := s.seedRawGoal(t)
+		if len(specs) > 0 {
+			log.Printf("[goals] task %s: lean 模式跳过 LLM 拆解，直接使用原始任务目标", t.ID)
+		}
+		return specs
+	}
 	// Use the SAME LLM the task runs on (its pinned profile, else the active profile),
 	// NOT agent.FromEnv() — the LLM is configured via the UI (DB profile), not env vars,
 	// so FromEnv returned empty and every task silently fell back to the crude rule
@@ -457,15 +467,22 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 		// No decomposed goals (LLM error / no provider): use the raw task goal verbatim
 		// as a single goal so the task still has something to judge against. This is the
 		// only path that writes here — decomposed goals are already persisted by the tool.
-		if g := strings.TrimSpace(t.Goal); g != "" {
-			log.Printf("[goals] task %s: LLM 目标拆解无产出，回退为「原始目标作为单目标」", t.ID)
-			origin, _ := t.Store.OriginFactID()
-			id, _ := t.Store.AddNode(db.KindGoal, map[string]any{"text": g}, 0, "open", "system", nil)
-			if origin > 0 && id > 0 {
-				_ = t.Store.Link(origin, db.RelSpawns, id) // goal descends from the task root (origin fact)
-			}
-			specs = []goalSpec{{Text: g}}
-		}
+		specs = s.seedRawGoal(t)
 	}
 	return specs
+}
+
+// seedRawGoal writes the raw task goal as a single goal node under the task root
+// (LLM-free fallback path). Returns the seeded spec so callers can emit activity.
+func (s *Server) seedRawGoal(t *Task) []goalSpec {
+	g := strings.TrimSpace(t.Goal)
+	if g == "" {
+		return nil
+	}
+	origin, _ := t.Store.OriginFactID()
+	id, _ := t.Store.AddNode(db.KindGoal, map[string]any{"text": g}, 0, "open", "system", nil)
+	if origin > 0 && id > 0 {
+		_ = t.Store.Link(origin, db.RelSpawns, id) // goal descends from the task root (origin fact)
+	}
+	return []goalSpec{{Text: g}}
 }
