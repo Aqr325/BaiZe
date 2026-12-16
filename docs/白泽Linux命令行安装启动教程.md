@@ -6,6 +6,23 @@
 
 ---
 
+## ⚡ 不想逐步操作？一行命令全装（Linux amd64）
+
+一台干净 Linux（amd64）上，一条命令完成本教程下面的全部步骤（下载校验 → skills → PostgreSQL → 配置 → systemd 常驻 → 健康检查）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Aqr325/BaiZe/main/install-online.sh | sudo bash
+```
+
+- 非交互；二进制、内置 skills、PostgreSQL（Docker 起或复用 `ARTEX_PG_DSN`）、`config.json`、`baize.service` 一步到位。
+- 安装到 `/opt/baize`，监听 `127.0.0.1:8787`（可用 `BAIZE_DIR` / `BAIZE_ADDR` / `BAIZE_VERSION` 等环境变量覆盖，见脚本头部 `--help`）。
+- 先看后跑：`curl -fsSL <上面的URL> -o install-online.sh && sudo bash install-online.sh --help`；空跑演练加 `--dry-run`。
+- **arm64 无预编译包**，请按下面步骤走源码编译。
+
+下面仍是**手动分步版**，适合要逐项控制（自定义 PG、密钥目录、隔离用户等）的场景。
+
+---
+
 ## 0. 端口与产物约定
 
 | 项 | 值 |

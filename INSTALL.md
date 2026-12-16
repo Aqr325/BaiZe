@@ -5,8 +5,31 @@ An LLM key is needed for exploration, but the console starts without one and you
 later in **System → LLM**. Only test targets you own or are explicitly authorized to test —
 see the compliance note at the end of this file and in the [README](README.md).
 
+## ⚡ One-line install (Linux amd64, fastest)
+
+On a clean Linux host (amd64) one command installs and starts everything — binary, built-in
+skills, PostgreSQL and a systemd unit:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Aqr325/BaiZe/main/install-online.sh | sudo bash
+```
+
+It downloads the latest Release **zip and verifies SHA256**, extracts `artex`, fetches the
+built-in **skills** from the source tarball (the release zip does not ship them), starts
+`postgres:16-alpine` via Docker (or reuses `ARTEX_PG_DSN` if you set it), writes a `0600
+config.json`, installs and starts a systemd service, then polls `/api/health`. Review first
+with `curl -fsSL <url> -o install-online.sh && less install-online.sh`, or rehearse with
+`bash install-online.sh --dry-run` (makes no system changes).
+
+Non-interactive by design (`curl | bash` owns stdin). All options are env vars:
+`BAIZE_VERSION` (default `latest`), `BAIZE_DIR` (`/opt/baize`), `BAIZE_ADDR`
+(`127.0.0.1:8787`), `BAIZE_PG` (`auto|docker|external`), `ARTEX_PG_DSN`,
+`BAIZE_PG_PORT` (`5432`), `BAIZE_SKIP_SYSTEMD=1` (use nohup instead).
+arm64 has no prebuilt release — use the source build below.
+
 | Path | Needs | Use it when |
 | --- | --- | --- |
+| **One-line `install-online.sh`** | Docker (for PostgreSQL) *or* an existing PG via `ARTEX_PG_DSN` | You want a single command on Linux amd64 |
 | One-click script | Docker with Compose v2 + buildx, or Go 1.26+ and Node 22 | You want the script to pick Docker or a local build |
 | Release package | `unzip`, `sha256sum`/`shasum` | You want a prebuilt binary with no toolchain |
 | Docker Compose manual | Docker Engine 24+, Compose v2, buildx | You want to see and control every step |

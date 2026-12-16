@@ -12,7 +12,7 @@
 [![License](https://img.shields.io/github/license/Aqr325/BaiZe?color=6b34db)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/Aqr325/BaiZe?color=6b34db)](go.mod)
 
-[快速开始](#快速开始) · [3 分钟上手](#3-分钟上手) · [核心工作流](#核心工作流) · [内置任务模板](#内置任务模板) · [漏洞库驱动挖洞](#漏洞库驱动挖洞-v0358) · [界面](#界面速览) · [配置](#配置详解) · [安全边界与合规](#安全边界与合规)
+[⚡ 一行命令安装](#-linux-一行命令安装amd64--最快) · [快速开始](#快速开始) · [3 分钟上手](#3-分钟上手) · [核心工作流](#核心工作流) · [内置任务模板](#内置任务模板) · [漏洞库驱动挖洞](#漏洞库驱动挖洞-v0358) · [界面](#界面速览) · [配置](#配置详解) · [安全边界与合规](#安全边界与合规)
 
 </div>
 
@@ -36,12 +36,28 @@
 
 依赖 **PostgreSQL**；探索需配置 **LLM**（`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`，或在 UI「系统配置 → LLM」里配）。
 
+### ⚡ Linux 一行命令安装（amd64 · 最快）
+
+一台干净的 Linux（amd64）上，一条命令装完并启动（二进制 + skills + PostgreSQL + systemd 全包）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Aqr325/BaiZe/main/install-online.sh | sudo bash
+```
+
+脚本会：下载最新 Release **zip 并校验 SHA256** → 解压 `artex` → 从源码提取内置 **skills**（发布包不含）→ 用 Docker 起 `postgres:16-alpine`（或复用你设的 `ARTEX_PG_DSN`）→ 写 `config.json`(0600) → 装 systemd 服务并启动 → 轮询 `/api/health`。首次访问 `/setup`，setup token 从启动日志取（脚本会打印取法）。
+
+安装前想先看它要干什么：`bash install-online.sh --dry-run`（不联网、不改系统）。常用可调项：`BAIZE_VERSION=v0.3.60`（固定版本）、`BAIZE_DIR=/opt/baize`（安装目录）、`BAIZE_ADDR=127.0.0.1:8787`（监听地址）、`BAIZE_PG=external` + `ARTEX_PG_DSN=...`（用外部库）、`BAIZE_SKIP_SYSTEMD=1`（不用 systemd）。**arm64 暂无预编译包**，走[源码编译](#方式一源码编译推荐--已实测)。
+
+> 安全建议：`curl | bash` 前可先下载审阅再执行——
+> `curl -fsSL <上面的URL> -o install-online.sh && less install-online.sh && sudo bash install-online.sh`
+
 > 📖 **详细教程**：[`docs/白泽安装教程.md`](docs/白泽安装教程.md)（全平台 · 4 种方式 · 验证清单）· [`docs/白泽Linux命令行安装启动教程.md`](docs/白泽Linux命令行安装启动教程.md)（Linux 服务器 · 依赖→建库→配置→systemd 常驻→验证，命令可直接复制）
 
 ### 本分支安装路径现状
 
 | 方式 | 状态 | 说明 |
 |---|---|---|
+| **⚡ 一行命令 `install-online.sh`** | ✅ Linux amd64 | `curl ... \| sudo bash`，二进制+skills+PG+systemd 全包，非交互 |
 | **源码编译** | ✅ 已实测 | `go build -tags embedui -o baize ./cmd/baize`，已实测跑通 |
 | **Release 程序包** | ✅ 已实测 | `artex-<ver>-<os>-<arch>.zip`，包内 `artex`（可改名 `baize`），两种名字都能启动 |
 | **Docker Compose** | ✅ 已修复 | `build.sh` 已指向 `./cmd/baize`（本机未跑 Docker 实测） |
