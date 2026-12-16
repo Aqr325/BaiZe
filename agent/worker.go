@@ -460,7 +460,15 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
-	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
+	gd := tsx.graphOverviewData()
+	var overview string
+	if LeanOn() {
+		// 成本精简：全局态势只留目标+计数+最新 finding 摘要（~700 字符），
+		// 意图正文已在 system 的 renderIntentTask 里，不再整份 JSON 每轮重发。
+		overview = renderLeanOverview(gd)
+	} else {
+		overview = renderWorkerGraphOverview(gd)
+	}
 	proxyAddr := w.proxyAddr
 	if w.proxyAddrFn != nil {
 		proxyAddr = w.proxyAddrFn()

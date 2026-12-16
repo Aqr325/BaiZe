@@ -87,3 +87,34 @@ func TestWorkerSystemLeanPrompt(t *testing.T) {
 		t.Fatalf("lean 系统提示应更短：lean=%d full=%d", len(lean), len(full))
 	}
 }
+
+// lean worker 的启动 overview（全局态势）只留目标+计数+最新 finding 摘要，
+// 意图正文已在 system（renderIntentTask），不再整份 JSON 每轮重发。
+func TestRenderLeanOverview(t *testing.T) {
+	data := map[string]any{
+		"goals":           []map[string]any{{"id": 1, "state": "open", "text": "找到并利用 web 应用的漏洞以获取 flag"}},
+		"hints":           []map[string]any{{"id": 9, "state": "open", "text": "提示：先看 /robots.txt"}},
+		"open_intents":    []map[string]any{{"id": 2, "state": "open", "text": "扫描 /srv/files/catalog.json 大文本"}},
+		"running_intents": []map[string]any{},
+		"frontier_open":   3, "done_intents_total": 5, "findings_total": 1, "facts": 2,
+		"finding_list": []map[string]any{{"id": 7, "summary": "发现 flag", "from_intent": 2}},
+		"recent_facts": []map[string]any{{"id": 8, "summary": "端口 8080 开放"}},
+	}
+	lean := renderLeanOverview(data)
+	full := renderWorkerGraphOverview(data)
+	if len(lean) >= len(full) {
+		t.Fatalf("lean overview 应显著更短：lean=%d full=%d", len(lean), len(full))
+	}
+	if len(lean) > 1200 {
+		t.Fatalf("lean overview 应 ~几百字符，got %d", len(lean))
+	}
+	if !strings.Contains(lean, "找到并利用") {
+		t.Fatal("lean overview 应保留任务目标正文")
+	}
+	if strings.Contains(lean, "robots.txt") || strings.Contains(lean, "catalog.json") {
+		t.Fatal("lean overview 不应含 hints/open_intents 明细（意图正文在 system）")
+	}
+	if !strings.Contains(lean, "recent_findings") {
+		t.Fatal("lean overview 应带最新 finding 摘要")
+	}
+}
