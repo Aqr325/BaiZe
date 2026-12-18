@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
@@ -14,6 +15,14 @@ import (
 
 // adversarialReview 端点的 CI 测试：需隔离 PG（ARTEX_PG_DSN），本地无配置跳过。
 // 覆盖：校验失败 / agree 采纳 / disagree 打回重验（状态+证据降级）/ inconclusive 保持。
+
+// adversarialReq 构造带 path value 的请求。handler 用 r.PathValue("id") 取 id，
+// 直接 httptest.NewRequest 不带路由参数会恒得 0 → 400；补上才能真跑端点逻辑。
+func adversarialReq(id int64, body string) *http.Request {
+	req := httptest.NewRequest("POST", "/api/exploration/findings/"+strconv.FormatInt(id, 10)+"/adversarial-review", strings.NewReader(body))
+	req.SetPathValue("id", strconv.FormatInt(id, 10))
+	return req
+}
 
 func adversarialReviewServer(t *testing.T) *Server {
 	t.Helper()
@@ -33,25 +42,25 @@ func TestAdversarialReviewValidation(t *testing.T) {
 	s := adversarialReviewServer(t)
 	// bad id
 	w := httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/0/adversarial-review", strings.NewReader(`{"outcome":"agree","proposed_status":"confirmed"}`)))
+	s.adversarialReview(w, adversarialReq(0, `{"outcome":"agree","proposed_status":"confirmed"}`))
 	if w.Code != 400 {
 		t.Fatalf("bad id: status=%d body=%s", w.Code, w.Body.String())
 	}
 	// bad outcome
 	w = httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/1/adversarial-review", strings.NewReader(`{"outcome":"bogus","proposed_status":"confirmed"}`)))
+	s.adversarialReview(w, adversarialReq(1, `{"outcome":"bogus","proposed_status":"confirmed"}`))
 	if w.Code != 400 {
 		t.Fatalf("bad outcome: status=%d body=%s", w.Code, w.Body.String())
 	}
 	// bad proposed_status
 	w = httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/1/adversarial-review", strings.NewReader(`{"outcome":"agree","proposed_status":"ignored"}`)))
+	s.adversarialReview(w, adversarialReq(1, `{"outcome":"agree","proposed_status":"ignored"}`))
 	if w.Code != 400 {
 		t.Fatalf("bad proposed_status: status=%d body=%s", w.Code, w.Body.String())
 	}
 	// not found
 	w = httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/999999/adversarial-review", strings.NewReader(`{"outcome":"agree","proposed_status":"confirmed"}`)))
+	s.adversarialReview(w, adversarialReq(999999, `{"outcome":"agree","proposed_status":"confirmed"}`))
 	if w.Code != 404 {
 		t.Fatalf("not found: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -61,10 +70,13 @@ func TestAdversarialReviewAgreeAdopt(t *testing.T) {
 	s := adversarialReviewServer(t)
 	id := createAdversarialFinding(t, s, db.FindingPending)
 	defer s.m.pg.DeleteFinding(id)
+	// 有代码层可核验的实测产出（local_effect）才允许 agree 自动升 confirmed。
+	if err := s.m.pg.SetFindingEvidenceGrade(id, db.EvidenceGradeLocalEffect); err != nil {
+		t.Fatal(err)
+	}
 
 	w := httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/"+itoa(id)+"/adversarial-review",
-		strings.NewReader(`{"outcome":"agree","proposed_status":"confirmed","reason":"reviewer concurs"}`)))
+	s.adversarialReview(w, adversarialReq(id, `{"outcome":"agree","proposed_status":"confirmed","reason":"reviewer concurs"}`))
 	if w.Code != 200 {
 		t.Fatalf("agree: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -73,10 +85,40 @@ func TestAdversarialReviewAgreeAdopt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.Status != db.FindingConfirmed {
-		t.Fatalf("agree should adopt confirmed, got %q", f.Status)
+		t.Fatalf("agree + 实测产出 should adopt confirmed, got %q", f.Status)
 	}
-	if f.EvidenceGrade != db.EvidenceGradeSelfClaim {
+	if f.EvidenceGrade != db.EvidenceGradeLocalEffect {
 		t.Fatalf("agree should not change grade, got %q", f.EvidenceGrade)
+	}
+}
+
+// TestAdversarialReviewAgreeSelfClaimHeld 是产出核验闸的核心反例：
+// 证据链四要素齐全（fixture 有 h.go:1 / a -> b / 前置 / 影响），但证据等级仍是
+// 纯自报(self_claim) 时，Review Agent 的一句 agree 不足以升 confirmed——
+// 两个 Agent 互相点头不等于独立验证，必须改判 hold 交人工裁决。
+func TestAdversarialReviewAgreeSelfClaimHeld(t *testing.T) {
+	s := adversarialReviewServer(t)
+	id := createAdversarialFinding(t, s, db.FindingPending) // 默认 self_claim，四要素齐全
+	defer s.m.pg.DeleteFinding(id)
+
+	w := httptest.NewRecorder()
+	s.adversarialReview(w, adversarialReq(id, `{"outcome":"agree","proposed_status":"confirmed","reason":"reviewer concurs"}`))
+	if w.Code != 200 {
+		t.Fatalf("agree-self-claim: status=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `"disposition":"hold"`) {
+		t.Fatalf("pure self_claim must be held, body=%s", body)
+	}
+	if !strings.Contains(body, "产出核验未通过") {
+		t.Fatalf("reason should explain evidence gate, got %s", body)
+	}
+	f, err := s.m.pg.GetFinding(id)
+	if err != nil || f == nil {
+		t.Fatal(err)
+	}
+	if f.Status != db.FindingPending {
+		t.Fatalf("pure self_claim must stay pending, got %q", f.Status)
 	}
 }
 
@@ -89,8 +131,7 @@ func TestAdversarialReviewDisagreeRetest(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/"+itoa(id)+"/adversarial-review",
-		strings.NewReader(`{"outcome":"disagree","proposed_status":"confirmed","reason":"reviewer contests"}`)))
+	s.adversarialReview(w, adversarialReq(id, `{"outcome":"disagree","proposed_status":"confirmed","reason":"reviewer contests"}`))
 	if w.Code != 200 {
 		t.Fatalf("disagree: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -112,8 +153,7 @@ func TestAdversarialReviewInconclusiveHold(t *testing.T) {
 	defer s.m.pg.DeleteFinding(id)
 
 	w := httptest.NewRecorder()
-	s.adversarialReview(w, httptest.NewRequest("POST", "/api/exploration/findings/"+itoa(id)+"/adversarial-review",
-		strings.NewReader(`{"outcome":"inconclusive","proposed_status":"confirmed","reason":"reviewer cannot decide"}`)))
+	s.adversarialReview(w, adversarialReq(id, `{"outcome":"inconclusive","proposed_status":"confirmed","reason":"reviewer cannot decide"}`))
 	if w.Code != 200 {
 		t.Fatalf("inconclusive: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -148,8 +188,7 @@ func TestAdversarialReviewRunWithStubExecutor(t *testing.T) {
 		return db.ReviewOutcomeDisagree, "reviewer contests", nil
 	}
 	w := httptest.NewRecorder()
-	s.adversarialReviewRun(w, httptest.NewRequest("POST", "/api/exploration/findings/"+itoa(id)+"/adversarial-review/run",
-		strings.NewReader(`{"proposed_status":"confirmed"}`)))
+	s.adversarialReviewRun(w, adversarialReq(id, `{"proposed_status":"confirmed"}`))
 	if w.Code != 200 {
 		t.Fatalf("run: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -174,10 +213,6 @@ func createAdversarialFinding(t *testing.T, s *Server, status string) int64 {
 		}
 	}
 	return id
-}
-
-func itoa(v int64) string {
-	return strconv.FormatInt(v, 10)
 }
 
 // TestReviewAgentPrompt 纯函数：prompt 应包含漏洞证据链四要素与待定性，并要求首行 verdict。

@@ -116,7 +116,9 @@ func (s *Server) applyAdversarialReview(ctx context.Context, id int64, outcome, 
 	if original == "" {
 		original = db.FindingPending
 	}
-	disposition, finalStatus, dispReason, resetGrade := db.EvaluateAdversarialReview(outcome, proposedStatus, original)
+	// 产出核验闸：Review Agent 的 agree 只是「它认可」，能否升 confirmed
+	// 由落库证据等级（local_effect/remote_verified）说了算，纯自报改判 hold。
+	disposition, finalStatus, dispReason, resetGrade := db.EvaluateAdversarialReviewWithEvidence(outcome, proposedStatus, original, f)
 
 	applied := false
 	switch disposition {

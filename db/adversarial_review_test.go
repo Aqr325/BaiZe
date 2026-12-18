@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Swarm 对抗评审判据单测：验证同意/质疑/无法定论三类处置，只降不升原则。
 
@@ -56,6 +59,76 @@ func TestValidReviewOutcomeAndDisposition(t *testing.T) {
 	}
 	if ValidAdversarialDisposition("nope") {
 		t.Error("unknown disposition should be invalid")
+	}
+}
+
+// fullChainSelfClaim 四要素齐全、三阶段全过，但证据等级仍是模型自报——
+// 严格口径下这种「写得像模像样的自报」同样不许自动升 confirmed。
+func fullChainSelfClaim() *DBFinding {
+	return &DBFinding{
+		ID: 1, Status: FindingPending, EvidenceGrade: EvidenceGradeSelfClaim,
+		TriggerPoint: "h.go:42", DataFlow: "a -> db.query -> b",
+		ReproConditions: "POST /q id=1'", Impact: "拖库/RCE",
+	}
+}
+
+func TestConfirmedAdoptionEvidenceGate(t *testing.T) {
+	cases := []struct {
+		name string
+		f    *DBFinding
+		want bool
+	}{
+		{"nil 防护放行", nil, true},
+		{"remote_verified 放行", &DBFinding{EvidenceGrade: EvidenceGradeRemoteVerified}, true},
+		{"local_effect 放行", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect}, true},
+		{"self_claim 四要素齐全仍拒绝", fullChainSelfClaim(), false},
+		{"self_claim 空壳拒绝", &DBFinding{EvidenceGrade: EvidenceGradeSelfClaim}, false},
+		{"空等级按自报拒绝", &DBFinding{}, false},
+	}
+	for _, c := range cases {
+		ok, why := ConfirmedAdoptionEvidenceGate(c.f)
+		if ok != c.want {
+			t.Errorf("%s: ok=%v want %v (why=%q)", c.name, ok, c.want, why)
+		}
+		if !ok && !strings.Contains(why, "self_claim") {
+			t.Errorf("%s: reason 应点明纯自报, got %q", c.name, why)
+		}
+	}
+}
+
+func TestEvaluateAdversarialReviewWithEvidence(t *testing.T) {
+	// 纯自报 + agree + 升 confirmed → 改判 hold（只看实测，不看 Review Agent 写的理由）
+	disp, final, why, reset := EvaluateAdversarialReviewWithEvidence(
+		ReviewOutcomeAgree, FindingConfirmed, FindingPending, fullChainSelfClaim())
+	if disp != DispositionHold || final != FindingPending || reset {
+		t.Errorf("self_claim agree 必须 hold: disp=%q final=%q reset=%v", disp, final, reset)
+	}
+	if !strings.Contains(why, "产出核验未通过") {
+		t.Errorf("hold 应给出核验缺口, got %q", why)
+	}
+
+	// 有实测产出 → 正常采纳
+	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
+		ReviewOutcomeAgree, FindingConfirmed, FindingPending,
+		&DBFinding{EvidenceGrade: EvidenceGradeLocalEffect})
+	if disp != DispositionAdopt || final != FindingConfirmed {
+		t.Errorf("local_effect agree 应采纳: disp=%q final=%q", disp, final)
+	}
+
+	// 驳回误报是只降不升，不受闸门影响
+	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
+		ReviewOutcomeAgree, FindingFalsePositive, FindingPending, fullChainSelfClaim())
+	if disp != DispositionAdopt || final != FindingFalsePositive {
+		t.Errorf("false_positive 采纳不受闸影响: disp=%q final=%q", disp, final)
+	}
+
+	// disagree 与 inconclusive 本就只降不升，不叠加闸门
+	for _, outcome := range []string{ReviewOutcomeDisagree, ReviewOutcomeInconclusive} {
+		got, _, _, _ := EvaluateAdversarialReviewWithEvidence(outcome, FindingConfirmed, FindingPending, fullChainSelfClaim())
+		want, _, _, _ := EvaluateAdversarialReview(outcome, FindingConfirmed, FindingPending)
+		if got != want {
+			t.Errorf("%s 不应被闸门改写: got=%q want=%q", outcome, got, want)
+		}
 	}
 }
 

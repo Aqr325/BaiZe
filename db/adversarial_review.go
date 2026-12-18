@@ -75,6 +75,62 @@ func EvaluateAdversarialReview(outcome, proposedStatus, originalStatus string) (
 	}
 }
 
+// ConfirmedAdoptionEvidenceGate 判定「把 finding 采纳为 confirmed」是否有代码中可核验的产出支撑。
+//
+// 这是对抗评审的产出验收闸（对应 Tracebit 攻防实验教训：状态灯亮 ≠ 有产出，
+// 43% 的长任务两小时零完成却一路绿灯）。Review Agent 的一句 agree 只是「它认可」，
+// 能否升级为 confirmed 由落库的实测证据说了算——不看它写的 reason、不采信它的自报。
+//
+// 白名单 + 只卡升级动作：
+//   - 仅 local_effect（worker 观测到可复现的本地效果）与 remote_verified（独立远端复测）
+//     视为有代码层可核验的实测产出，允许 agree 自动升 confirmed；
+//   - self_claim 是模型自报（ModelEvidenceGrade 限制模型最多只能自报 self_claim），
+//     证据链四要素写得再完整也是「模型笔下的完美证词」，不能靠 Review Agent 一句
+//     agree 就自我升格为 confirmed —— 两个 Agent 互相点头不等于独立验证；
+//   - f == nil 放行（上层 GetFinding 已保证存在，不在闸里制造误伤）；
+//   - 只拦「升 confirmed」，驳回误报（false_positive）等只降不升的动作照常放行。
+//
+// ok=false 时 reason 给出证据链缺口，供补齐实测产出后重新评审或交人工裁决。
+func ConfirmedAdoptionEvidenceGate(f *DBFinding) (ok bool, reason string) {
+	if f == nil {
+		return true, ""
+	}
+	if f.EvidenceGrade == EvidenceGradeRemoteVerified || f.EvidenceGrade == EvidenceGradeLocalEffect {
+		return true, ""
+	}
+	stages := ValidateEvidenceChain(f.TriggerPoint, f.DataFlow, f.ReproConditions, f.Impact, f.Evidence)
+	var notes []string
+	for _, st := range stages {
+		if !st.Pass && st.Note != "" {
+			notes = append(notes, st.Note)
+		}
+	}
+	gap := "产出核验未通过：证据等级为纯自报(self_claim)，不能仅凭 Review Agent 的 agree 升级为 confirmed"
+	if len(notes) > 0 {
+		gap += "（证据链缺口：" + strings.Join(notes, "；") + "）"
+	} else {
+		gap += "（四要素虽齐，仍缺独立验证/实测产出）"
+	}
+	return false, gap + "；改判 hold 保持待复核，交人工裁决或补齐实测产出后重验。"
+}
+
+// EvaluateAdversarialReviewWithEvidence 在对抗评审处置前叠加产出验收闸。
+// 仅当「agree 且拟采纳为 confirmed」这一升级动作被证据闸否决时，改判为 hold
+// （保持原状态，绝不写入 confirmed）；其余处置不受影响：
+//   - agree → false_positive（驳回为误报）：否定动作，不需升级闸，照常采纳；
+//   - disagree / inconclusive / 未知：本来就只降不升，不叠加闸门。
+//
+// 与 EvaluateAdversarialReview 同为纯函数（不查库、无副作用），可单测。
+func EvaluateAdversarialReviewWithEvidence(outcome, proposedStatus, originalStatus string, f *DBFinding) (disposition, finalStatus, reason string, resetGrade bool) {
+	disposition, finalStatus, reason, resetGrade = EvaluateAdversarialReview(outcome, proposedStatus, originalStatus)
+	if disposition == DispositionAdopt && proposedStatus == FindingConfirmed {
+		if ok, gap := ConfirmedAdoptionEvidenceGate(f); !ok {
+			return DispositionHold, originalStatus, reason + "；" + gap, false
+		}
+	}
+	return disposition, finalStatus, reason, resetGrade
+}
+
 // ApplyAdversarialReview 在单事务内应用一次对抗评审处置：更新 finding 状态
 // （复用 SetFindingStatusTx 以登记状态变更推送），并可选地重置证据等级为
 // self_claim（打回重验时结论不可信，降回待验证，不能继续自称已独立验证）。
