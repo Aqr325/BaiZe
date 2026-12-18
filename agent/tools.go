@@ -1231,6 +1231,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || goalNode == nil || goalNode.Kind != db.KindGoal {
 				return actool.Errorf("goal_id 必须是本任务的目标节点（关联任务目标只读）"), nil
 			}
+			// 产出验收闸门（看实测，不看自报）：目标带可量化硬指标且系统拿得到
+			// 对应实测值时，未达标一律拒绝盖章——把边界留在模型之外。
+			if ok, why := checkGoalAcceptance(goalNode, t.goalMeasurer()); !ok {
+				return actool.Errorf(why), nil
+			}
 			evidenceNode, err := t.ts.GetNodeWithSources(ev)
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id 必须是本任务或直接关联任务的事实/漏洞节点"), nil
