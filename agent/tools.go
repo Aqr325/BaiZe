@@ -1743,6 +1743,7 @@ func (t *ToolSet) setConstraints() actool.CoreTool {
 
 func (t *ToolSet) addHint() actool.CoreTool {
 	return t.writeExpTool("add_hint", "把人类/主 agent 的战略提示挂到探索图，规划者下次生成意图时会读到它。\n"+
+		"★提示要带【具体新机理】才有用：下一跳的技术线索（具体接口/参数/凭据/已验证的入口）、新发现的拓扑或状态机规则、一处贴出来的实锤截图或命令输出。实测（四天红蓝对抗、3179 条人工提示）下一跳技术提示的 60 分钟出成果率 25%，而「继续挖」「有进展吗」这类泛泛催促只有 11%；深卡死期给具体事实把恢复时间缩短 6.3 倍。只催进度不给新信息等于噪声，别写。\n"+
 		"★优先批量：多条提示放进 hints 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 hints 等长同序（失败项 id=0，详情见 errors）。单条则省略 hints 直接给顶层 text。",
 		obj(map[string]any{
 			"hints":        map[string]any{"type": "array", "description": "【优先用这个】要新增的提示数组，按顺序处理。每个元素字段同下方顶层字段（text/asset_ids/traffic_refs）。返回 ids 与本数组等长、同序。", "items": obj(map[string]any{"text": str("提示内容"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": HintTrafficSchema()})},

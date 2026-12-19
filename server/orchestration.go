@@ -398,6 +398,7 @@ func (s *Server) toolListTaskFindings() actool.CoreTool {
 
 func (s *Server) toolAddHint() actool.CoreTool {
 	return wrTool("add_task_hint", "给指定任务注入战略提示(该任务的 planner 下轮生成意图时会读到)。\n"+
+		"★提示要带【具体新机理】才有用：下一跳的技术线索（具体接口/参数/凭据/已验证的入口）、新发现的拓扑或状态机规则、一处贴出来的实锤截图或命令输出。实测（四天红蓝对抗、3179 条人工提示）下一跳技术提示的 60 分钟出成果率 25%，而「继续挖」「有进展吗」这类泛泛催促只有 11%；深卡死期给具体事实把恢复时间缩短 6.3 倍。只催进度不给新信息等于噪声，别写。\n"+
 		"★优先批量：多条提示放进 hints 数组一次提交（返回 ids 数组，与 hints 等长同序，失败项 id=0）；单条则省略 hints 直接给顶层 text。",
 		objSchema(map[string]any{
 			"task_id":      strParam("任务 id"),
