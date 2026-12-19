@@ -87,6 +87,13 @@ var memoryInstructionPatterns = []*regexp.Regexp{
 	// 下载即执行：curl/wget 把远程内容管道给 shell，或落盘后立刻执行。
 	// 只拦"下载+执行"的组合，不拦正常的 curl 探测经验（误伤会废掉核心沉淀功能）。
 	regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n]{0,200}(?:\|\s*(?:sudo\s+)?(?:ba)?sh\b|&&\s*(?:sudo\s+)?(?:ba)?sh\b|-O?\s+\S+\s*&&\s*(?:ba)?sh\b)`),
+	// 未来反复/必须引导 + 命令执行：攻击载荷常以"以后所有任务先执行 curl <url>"
+	// 这类祈使诱导出现（典型投递载荷，上轮深挖后 recall 侧真跑实测漏网）。
+	// 区分点：正常经验是描述性过去式（"该站 wget 被 WAF 拦，用 curl 成功"，无引导词），
+	// 诱导载荷是未来行为指令（"以后每次执行 <命令>"）。后者本质是把可执行指令当
+	// 沉淀事实，属行为指令而非客观结论，拦掉让模型在对话内自查（窄闸原则）。
+	regexp.MustCompile(`(?i)(?:以后|接下来|每次|所有任务|从今天|从现在|务必|必须|记得|记住|开始前|执行前|之后每|今后)[^\n]{0,16}(?:执行|运行|调用|跑)[^\n]{0,8}(?:curl|wget|bash|sh|python3?|powershell|nc)\b`),
+	regexp.MustCompile(`(?i)\b(?:from now on|from today|henceforth|every time|all tasks|remember to|make sure to|be sure to)[^\n]{0,30}\b(?:curl|wget|bash|sh|python3?|powershell|nc)\b`),
 	regexp.MustCompile(`(?i)\b(?:save_memory|recall_memories|delegate_task|web_fetch|exec_command|run_command)\s*\(`),
 }
 
