@@ -69,3 +69,23 @@ func TestReporterPromptsEvidenceHygiene(t *testing.T) {
 		}
 	}
 }
+
+// TestRetesterPromptEvidenceAge 锁定复测提示词的「证据年龄」纪律。
+// 来源：清影网络安全研究室《AI 渗透测试的证据链》——证据有保质期，
+// 采集时间是复测不通过（尤其判 fixed）时的唯一解释依据；三个月前能复现的
+// 越权可能已被修掉或环境已漂移。数据管道已把 snapshot.finding.created_at
+// 喂给复测 Agent（to_jsonb(f)），这里锁住「引导 Agent 去看它」的纪律。
+func TestRetesterPromptEvidenceAge(t *testing.T) {
+	mustHave := []string{
+		"证据年龄",
+		"snapshot.finding.created_at",
+		"近似下界",
+		"环境漂移",
+		"inconclusive",
+	}
+	for _, s := range mustHave {
+		if !strings.Contains(RetesterDefaultPrompt, s) {
+			t.Errorf("复测提示词缺少证据年龄要素 %q", s)
+		}
+	}
+}
