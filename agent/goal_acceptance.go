@@ -130,7 +130,11 @@ func checkGoalAcceptance(goalNode *db.Node, measure goalMeasurer) (bool, string)
 
 // (t *ToolSet) goalMeasurer 用真实数据源构造测量器，供 prove_goal 调用。
 // 覆盖度：AssetStore.TaskCoverage，仅当覆盖度功能开启、范围已锚定、分母>0 时可用。
-// 漏洞数：ExplorationStore.ListByKind(KindFinding) 的返回条数（上限足够大，覆盖常规规模）。
+// 漏洞数：只数【落库 findings 表】里的可信漏洞——模型可任意 AddNode(KindFinding)
+// 灌水探索节点，直接数节点数等于让模型自报达标（Tracebit 式"覆盖率写100%"）。
+// 可信判据（取其一即计入）：finding 已独立复测升 confirmed/remote_verified，
+// 或已绑定真实流量（TrafficCount>0，get_finding_traffic 可取回请求/响应）。
+// 拿不到落库元数据时 FindingsAvail=false → 该维度 fail-open，不误伤。
 func (t *ToolSet) goalMeasurer() goalMeasurer {
 	return func() goalMeasure {
 		m := goalMeasure{}
@@ -138,9 +142,21 @@ func (t *ToolSet) goalMeasurer() goalMeasurer {
 			return m
 		}
 		findings, err := t.ts.ListByKind(db.KindFinding, 10000)
-		if err == nil {
-			m.FindingsTotal = len(findings)
-			m.FindingsAvail = true
+		if err == nil && t.as != nil && t.taskID > 0 {
+			// 用落库 findings 的真实状态/流量绑定过滤模型灌水的探索节点。
+			if meta, mErr := t.as.FindingMetaByNodeID(t.taskID); mErr == nil {
+				for _, n := range findings {
+					f, ok := meta[n.ID]
+					if !ok {
+						continue // 探索节点没落库 finding → 模型自报，不计
+					}
+					// confirmed 状态或已绑定真实流量 → 可核验产出。
+					if f.Status == db.FindingConfirmed || f.TrafficCount > 0 {
+						m.FindingsTotal++
+					}
+				}
+				m.FindingsAvail = true
+			}
 		}
 		if t.as != nil && !t.coverageDisabled {
 			if cov, err := t.as.TaskCoverage(t.taskID, explorationID(t.ts)); err == nil && cov != nil && cov.Enabled && cov.ScopeRows > 0 && cov.Denominator > 0 && cov.Pct != nil && !math.IsNaN(*cov.Pct) {

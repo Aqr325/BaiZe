@@ -81,21 +81,28 @@ func EvaluateAdversarialReview(outcome, proposedStatus, originalStatus string) (
 // 43% 的长任务两小时零完成却一路绿灯）。Review Agent 的一句 agree 只是「它认可」，
 // 能否升级为 confirmed 由落库的实测证据说了算——不看它写的 reason、不采信它的自报。
 //
-// 白名单 + 只卡升级动作：
-//   - 仅 local_effect（worker 观测到可复现的本地效果）与 remote_verified（独立远端复测）
-//     视为有代码层可核验的实测产出，允许 agree 自动升 confirmed；
-//   - self_claim 是模型自报（ModelEvidenceGrade 限制模型最多只能自报 self_claim），
-//     证据链四要素写得再完整也是「模型笔下的完美证词」，不能靠 Review Agent 一句
-//     agree 就自我升格为 confirmed —— 两个 Agent 互相点头不等于独立验证；
+// 判据只看【模型伪造不了】的代码层证据，且只卡升级动作：
+//   - remote_verified：只有独立复测会话（finding_retests，verdict=reproduced/fixed）
+//     才会升到这一级，模型无法自报 → 无条件放行；
+//   - local_effect：注意 ModelEvidenceGrade 允许模型自报 local_effect（"我观测到的
+//     本地效果"），所以单凭这个等级不足以证明实测产出。必须叠加 TrafficCount>0
+//     （已绑定 get_finding_traffic 可取回的真实 HTTP 请求/响应）才放行；
+//   - self_claim / local_effect 但无流量绑定：证据链四要素写得再完整也是「模型笔下的
+//     完美证词」，不能靠 Review Agent 一句 agree 自我升格 —— 两个 Agent 互相点头
+//     不等于独立验证；
 //   - f == nil 放行（上层 GetFinding 已保证存在，不在闸里制造误伤）；
 //   - 只拦「升 confirmed」，驳回误报（false_positive）等只降不升的动作照常放行。
 //
-// ok=false 时 reason 给出证据链缺口，供补齐实测产出后重新评审或交人工裁决。
+// ok=false 时 reason 给出缺口（证据等级 / 流量绑定 / 证据链阶段），供补齐后重验或交人工。
 func ConfirmedAdoptionEvidenceGate(f *DBFinding) (ok bool, reason string) {
 	if f == nil {
 		return true, ""
 	}
-	if f.EvidenceGrade == EvidenceGradeRemoteVerified || f.EvidenceGrade == EvidenceGradeLocalEffect {
+	if f.EvidenceGrade == EvidenceGradeRemoteVerified {
+		return true, ""
+	}
+	// local_effect 可自报，必须叠加真实流量绑定才算可核验产出。
+	if f.EvidenceGrade == EvidenceGradeLocalEffect && f.TrafficCount > 0 {
 		return true, ""
 	}
 	stages := ValidateEvidenceChain(f.TriggerPoint, f.DataFlow, f.ReproConditions, f.Impact, f.Evidence)
@@ -105,11 +112,16 @@ func ConfirmedAdoptionEvidenceGate(f *DBFinding) (ok bool, reason string) {
 			notes = append(notes, st.Note)
 		}
 	}
-	gap := "产出核验未通过：证据等级为纯自报(self_claim)，不能仅凭 Review Agent 的 agree 升级为 confirmed"
+	gap := "产出核验未通过"
+	switch {
+	case f.EvidenceGrade == EvidenceGradeLocalEffect:
+		gap += "：证据等级 local_effect 可由模型自报，且未绑定真实流量（traffic_count=0）"
+	default:
+		gap += "：证据等级为纯自报(self_claim)，缺独立复测(remote_verified)或真实流量绑定"
+	}
+	gap += "，不能仅凭 Review Agent 的 agree 升级为 confirmed"
 	if len(notes) > 0 {
 		gap += "（证据链缺口：" + strings.Join(notes, "；") + "）"
-	} else {
-		gap += "（四要素虽齐，仍缺独立验证/实测产出）"
 	}
 	return false, gap + "；改判 hold 保持待复核，交人工裁决或补齐实测产出后重验。"
 }

@@ -23,8 +23,10 @@ type adversarialExecutor func(ctx context.Context, id int64, proposedStatus stri
 //	POST /api/exploration/findings/{id}/adversarial-review
 //	请求体：{"outcome":"agree|disagree|inconclusive","proposed_status":"confirmed|false_positive","reason":"..."}
 //
-// 处置：agree→adopt（采纳定性）；disagree→retest（打回重验，状态回 pending +
-// evidence_grade 降回 self_claim）；inconclusive→hold（保持待复核）。只降不升。
+// 处置：agree→adopt（采纳定性，但升 confirmed 须过产出核验闸：仅独立复测
+// remote_verified 或 local_effect+真实流量绑定放行，纯自报改判 hold）；
+// disagree→retest（打回重验，状态回 pending + evidence_grade 降回 self_claim）；
+// inconclusive→hold（保持待复核）。只降不升。
 func (s *Server) adversarialReview(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt(r, "id")
 	if !ok || id <= 0 {

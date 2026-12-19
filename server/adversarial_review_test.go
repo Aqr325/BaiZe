@@ -70,8 +70,8 @@ func TestAdversarialReviewAgreeAdopt(t *testing.T) {
 	s := adversarialReviewServer(t)
 	id := createAdversarialFinding(t, s, db.FindingPending)
 	defer s.m.pg.DeleteFinding(id)
-	// 有代码层可核验的实测产出（local_effect）才允许 agree 自动升 confirmed。
-	if err := s.m.pg.SetFindingEvidenceGrade(id, db.EvidenceGradeLocalEffect); err != nil {
+	// 有代码层可核验的实测产出（独立复测 remote_verified）才允许 agree 自动升 confirmed。
+	if err := s.m.pg.SetFindingEvidenceGrade(id, db.EvidenceGradeRemoteVerified); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,8 +87,35 @@ func TestAdversarialReviewAgreeAdopt(t *testing.T) {
 	if f.Status != db.FindingConfirmed {
 		t.Fatalf("agree + 实测产出 should adopt confirmed, got %q", f.Status)
 	}
-	if f.EvidenceGrade != db.EvidenceGradeLocalEffect {
+	if f.EvidenceGrade != db.EvidenceGradeRemoteVerified {
 		t.Fatalf("agree should not change grade, got %q", f.EvidenceGrade)
+	}
+}
+
+// TestAdversarialReviewAgreeLocalEffectNoTrafficHeld：local_effect 可由模型自报，
+// 未绑真实流量时不能靠 agree 自动升 confirmed——这是本轮审计修掉的绕过路径。
+func TestAdversarialReviewAgreeLocalEffectNoTrafficHeld(t *testing.T) {
+	s := adversarialReviewServer(t)
+	id := createAdversarialFinding(t, s, db.FindingPending)
+	defer s.m.pg.DeleteFinding(id)
+	if err := s.m.pg.SetFindingEvidenceGrade(id, db.EvidenceGradeLocalEffect); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	s.adversarialReview(w, adversarialReq(id, `{"outcome":"agree","proposed_status":"confirmed","reason":"reviewer concurs"}`))
+	if w.Code != 200 {
+		t.Fatalf("agree-local-effect: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"disposition":"hold"`) {
+		t.Fatalf("local_effect 无流量应改判 hold, body=%s", w.Body.String())
+	}
+	f, err := s.m.pg.GetFinding(id)
+	if err != nil || f == nil {
+		t.Fatal(err)
+	}
+	if f.Status != db.FindingPending {
+		t.Fatalf("local_effect 无流量必须保持 pending, got %q", f.Status)
 	}
 }
 

@@ -80,7 +80,8 @@ func TestConfirmedAdoptionEvidenceGate(t *testing.T) {
 	}{
 		{"nil 防护放行", nil, true},
 		{"remote_verified 放行", &DBFinding{EvidenceGrade: EvidenceGradeRemoteVerified}, true},
-		{"local_effect 放行", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect}, true},
+		{"local_effect+真实流量放行", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 2}, true},
+		{"local_effect 无流量拒绝(可自报)", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect}, false},
 		{"self_claim 四要素齐全仍拒绝", fullChainSelfClaim(), false},
 		{"self_claim 空壳拒绝", &DBFinding{EvidenceGrade: EvidenceGradeSelfClaim}, false},
 		{"空等级按自报拒绝", &DBFinding{}, false},
@@ -90,8 +91,8 @@ func TestConfirmedAdoptionEvidenceGate(t *testing.T) {
 		if ok != c.want {
 			t.Errorf("%s: ok=%v want %v (why=%q)", c.name, ok, c.want, why)
 		}
-		if !ok && !strings.Contains(why, "self_claim") {
-			t.Errorf("%s: reason 应点明纯自报, got %q", c.name, why)
+		if !ok && !strings.Contains(why, "产出核验未通过") {
+			t.Errorf("%s: reason 应给出核验缺口, got %q", c.name, why)
 		}
 	}
 }
@@ -107,12 +108,28 @@ func TestEvaluateAdversarialReviewWithEvidence(t *testing.T) {
 		t.Errorf("hold 应给出核验缺口, got %q", why)
 	}
 
-	// 有实测产出 → 正常采纳
+	// 独立复测(remote_verified) → 正常采纳
+	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
+		ReviewOutcomeAgree, FindingConfirmed, FindingPending,
+		&DBFinding{EvidenceGrade: EvidenceGradeRemoteVerified})
+	if disp != DispositionAdopt || final != FindingConfirmed {
+		t.Errorf("remote_verified agree 应采纳: disp=%q final=%q", disp, final)
+	}
+
+	// local_effect 可自报：无真实流量绑定 → 改判 hold
 	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
 		ReviewOutcomeAgree, FindingConfirmed, FindingPending,
 		&DBFinding{EvidenceGrade: EvidenceGradeLocalEffect})
+	if disp != DispositionHold || final != FindingPending {
+		t.Errorf("local_effect 无流量 agree 必须 hold: disp=%q final=%q", disp, final)
+	}
+
+	// local_effect + 真实流量绑定 → 采纳
+	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
+		ReviewOutcomeAgree, FindingConfirmed, FindingPending,
+		&DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 1})
 	if disp != DispositionAdopt || final != FindingConfirmed {
-		t.Errorf("local_effect agree 应采纳: disp=%q final=%q", disp, final)
+		t.Errorf("local_effect+流量 agree 应采纳: disp=%q final=%q", disp, final)
 	}
 
 	// 驳回误报是只降不升，不受闸门影响
