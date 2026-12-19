@@ -1244,7 +1244,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			_ = t.ts.SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
 			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
-			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
+			if goals, err := t.ts.ListByKind(db.KindGoal, 10000); err == nil && len(goals) > 0 {
 				allMet := true
 				for _, g := range goals {
 					if g.State != "met" {
@@ -1268,6 +1268,21 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
+			// 产出验收闸门（与 prove_goal 同口径）：goal_met 直接宣布【全部目标】
+			// 达成，比逐个 prove_goal 盖章更激进。此前只有 prove_goal 过闸，模型
+			// 跳过它直接调 goal_met 即可绕过全部量化验收（Tracebit 式自报收官）。
+			// 这里逐个核验所有目标：任一硬指标有可信实测且未达标即拒绝收官。
+			// 读取失败也拒绝——终结动作不能建立在观测缺口之上。
+			if t.ts != nil {
+				// 与服务端目标列表同上限：不能让"目标太多读不全"成为绕过口子。
+				goals, err := t.ts.ListByKind(db.KindGoal, 10000)
+				if err != nil {
+					return actool.Errorf("goal_met 被拒绝：读取任务目标失败，无法做产出验收（" + err.Error() + "）；请改用 prove_goal 逐目标核验"), nil
+				}
+				if ok, why := checkAllGoalsAcceptance(goals, t.goalMeasurer()); !ok {
+					return actool.Errorf("goal_met 被拒绝：" + why), nil
+				}
+			}
 			t.GoalMet = true
 			t.Reason = a.Reason
 			return actool.Text("acknowledged: goal marked met"), nil

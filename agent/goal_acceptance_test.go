@@ -129,3 +129,37 @@ func TestCheckGoalAcceptance(t *testing.T) {
 		}
 	})
 }
+
+// TestCheckAllGoalsAcceptance 覆盖 goal_met 的收官级闸门：任一目标的量化
+// 硬指标未达标就不许整体收官，杜绝"跳过 prove_goal 直接 goal_met"的绕过。
+func TestCheckAllGoalsAcceptance(t *testing.T) {
+	measure := fixedMeasure(goalMeasure{
+		CoveragePct: 40, CoverageAvail: true,
+		FindingsTotal: 2, FindingsAvail: true,
+	})
+
+	t.Run("全部达标-放行", func(t *testing.T) {
+		goals := []*db.Node{
+			goalNodeWithText(t, "拿下 admin 后台权限"), // 定性目标
+			goalNodeWithText(t, "覆盖度 30%"),
+			goalNodeWithText(t, "至少 2 个漏洞"),
+		}
+		if ok, why := checkAllGoalsAcceptance(goals, measure); !ok {
+			t.Fatalf("全部达标应放行, got %q", why)
+		}
+	})
+
+	t.Run("任一目标未达标-拒绝收官", func(t *testing.T) {
+		goals := []*db.Node{
+			goalNodeWithText(t, "覆盖度 30%"),  // 达标
+			goalNodeWithText(t, "至少 5 个漏洞"), // 未达标：实测 2
+		}
+		ok, why := checkAllGoalsAcceptance(goals, measure)
+		if ok {
+			t.Fatal("量化目标未达标时 goal_met 必须拒绝")
+		}
+		if !strings.Contains(why, "2 < 5") {
+			t.Errorf("应指出具体缺口, got %q", why)
+		}
+	})
+}

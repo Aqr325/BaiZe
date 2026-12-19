@@ -128,12 +128,26 @@ func checkGoalAcceptance(goalNode *db.Node, measure goalMeasurer) (bool, string)
 	return false, "产出验收未达标（看实测，不看自报）：" + strings.Join(reasons, "；") + "。请派意图补齐缺口后再标记目标达成。"
 }
 
+// checkAllGoalsAcceptance 是收官级验收（goal_met 用）：逐个核验全部目标，
+// 任一量化硬指标未达标即拒绝整体收官。与 checkGoalAcceptance 共享同一实测口径，
+// 避免模型跳过 prove_goal 直接 goal_met 绕过验收。
+func checkAllGoalsAcceptance(goals []*db.Node, measure goalMeasurer) (bool, string) {
+	for _, g := range goals {
+		if ok, why := checkGoalAcceptance(g, measure); !ok {
+			return false, why
+		}
+	}
+	return true, ""
+}
+
 // (t *ToolSet) goalMeasurer 用真实数据源构造测量器，供 prove_goal 调用。
 // 覆盖度：AssetStore.TaskCoverage，仅当覆盖度功能开启、范围已锚定、分母>0 时可用。
 // 漏洞数：只数【落库 findings 表】里的可信漏洞——模型可任意 AddNode(KindFinding)
 // 灌水探索节点，直接数节点数等于让模型自报达标（Tracebit 式"覆盖率写100%"）。
 // 可信判据（取其一即计入）：finding 已独立复测升 confirmed/remote_verified，
-// 或已绑定真实流量（TrafficCount>0，get_finding_traffic 可取回请求/响应）。
+// 或已绑定证明流量（ProofTrafficCount>0，即 role=proof/verification 且
+// get_finding_traffic 可取回请求/响应）。baseline 正常对照 / supporting 辅助
+// 材料不算——模型自绑一条 baseline 就达标等于自报盖章。
 // 拿不到落库元数据时 FindingsAvail=false → 该维度 fail-open，不误伤。
 func (t *ToolSet) goalMeasurer() goalMeasurer {
 	return func() goalMeasure {
@@ -150,8 +164,8 @@ func (t *ToolSet) goalMeasurer() goalMeasurer {
 					if !ok {
 						continue // 探索节点没落库 finding → 模型自报，不计
 					}
-					// confirmed 状态或已绑定真实流量 → 可核验产出。
-					if f.Status == db.FindingConfirmed || f.TrafficCount > 0 {
+					// confirmed 状态或已绑定证明流量 → 可核验产出。
+					if f.Status == db.FindingConfirmed || f.ProofTrafficCount > 0 {
 						m.FindingsTotal++
 					}
 				}

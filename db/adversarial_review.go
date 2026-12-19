@@ -85,8 +85,10 @@ func EvaluateAdversarialReview(outcome, proposedStatus, originalStatus string) (
 //   - remote_verified：只有独立复测会话（finding_retests，verdict=reproduced/fixed）
 //     才会升到这一级，模型无法自报 → 无条件放行；
 //   - local_effect：注意 ModelEvidenceGrade 允许模型自报 local_effect（"我观测到的
-//     本地效果"），所以单凭这个等级不足以证明实测产出。必须叠加 TrafficCount>0
-//     （已绑定 get_finding_traffic 可取回的真实 HTTP 请求/响应）才放行；
+//     本地效果"），所以单凭这个等级不足以证明实测产出。必须叠加 ProofTrafficCount>0
+//     （已绑定 role=proof/verification、get_finding_traffic 可取回的真实 HTTP 请求/响应）
+//     才放行。普通 TrafficCount 含 baseline/supporting——baseline 是模型自选的
+//     "正常对照"流量，绑一条就能把自报洗成"有流量"，绝不能作为升级依据；
 //   - self_claim / local_effect 但无流量绑定：证据链四要素写得再完整也是「模型笔下的
 //     完美证词」，不能靠 Review Agent 一句 agree 自我升格 —— 两个 Agent 互相点头
 //     不等于独立验证；
@@ -102,7 +104,7 @@ func ConfirmedAdoptionEvidenceGate(f *DBFinding) (ok bool, reason string) {
 		return true, ""
 	}
 	// local_effect 可自报，必须叠加真实流量绑定才算可核验产出。
-	if f.EvidenceGrade == EvidenceGradeLocalEffect && f.TrafficCount > 0 {
+	if f.EvidenceGrade == EvidenceGradeLocalEffect && f.ProofTrafficCount > 0 {
 		return true, ""
 	}
 	stages := ValidateEvidenceChain(f.TriggerPoint, f.DataFlow, f.ReproConditions, f.Impact, f.Evidence)
@@ -115,7 +117,7 @@ func ConfirmedAdoptionEvidenceGate(f *DBFinding) (ok bool, reason string) {
 	gap := "产出核验未通过"
 	switch {
 	case f.EvidenceGrade == EvidenceGradeLocalEffect:
-		gap += "：证据等级 local_effect 可由模型自报，且未绑定真实流量（traffic_count=0）"
+		gap += "：证据等级 local_effect 可由模型自报，且未绑定证明流量（proof/verification 绑定数=0；baseline 正常对照不算）"
 	default:
 		gap += "：证据等级为纯自报(self_claim)，缺独立复测(remote_verified)或真实流量绑定"
 	}

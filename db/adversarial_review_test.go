@@ -80,7 +80,8 @@ func TestConfirmedAdoptionEvidenceGate(t *testing.T) {
 	}{
 		{"nil 防护放行", nil, true},
 		{"remote_verified 放行", &DBFinding{EvidenceGrade: EvidenceGradeRemoteVerified}, true},
-		{"local_effect+真实流量放行", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 2}, true},
+		{"local_effect+证明流量放行", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 2, ProofTrafficCount: 1}, true},
+		{"local_effect 仅 baseline 对照流量拒绝", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 2, ProofTrafficCount: 0}, false},
 		{"local_effect 无流量拒绝(可自报)", &DBFinding{EvidenceGrade: EvidenceGradeLocalEffect}, false},
 		{"self_claim 四要素齐全仍拒绝", fullChainSelfClaim(), false},
 		{"self_claim 空壳拒绝", &DBFinding{EvidenceGrade: EvidenceGradeSelfClaim}, false},
@@ -124,12 +125,20 @@ func TestEvaluateAdversarialReviewWithEvidence(t *testing.T) {
 		t.Errorf("local_effect 无流量 agree 必须 hold: disp=%q final=%q", disp, final)
 	}
 
-	// local_effect + 真实流量绑定 → 采纳
+	// local_effect + 仅 baseline 对照流量 → 仍改判 hold（baseline 不是证明）
 	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
 		ReviewOutcomeAgree, FindingConfirmed, FindingPending,
-		&DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 1})
+		&DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 3, ProofTrafficCount: 0})
+	if disp != DispositionHold || final != FindingPending {
+		t.Errorf("local_effect 仅 baseline 流量 agree 必须 hold: disp=%q final=%q", disp, final)
+	}
+
+	// local_effect + 证明流量绑定 → 采纳
+	disp, final, _, _ = EvaluateAdversarialReviewWithEvidence(
+		ReviewOutcomeAgree, FindingConfirmed, FindingPending,
+		&DBFinding{EvidenceGrade: EvidenceGradeLocalEffect, TrafficCount: 1, ProofTrafficCount: 1})
 	if disp != DispositionAdopt || final != FindingConfirmed {
-		t.Errorf("local_effect+流量 agree 应采纳: disp=%q final=%q", disp, final)
+		t.Errorf("local_effect+证明流量 agree 应采纳: disp=%q final=%q", disp, final)
 	}
 
 	// 驳回误报是只降不升，不受闸门影响
