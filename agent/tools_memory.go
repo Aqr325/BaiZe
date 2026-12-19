@@ -238,13 +238,17 @@ func (t *ToolSet) recallMemories() actool.CoreTool {
 				if reason := UnsafeMemoryReason(m.Title, m.Content); reason != "" {
 					continue
 				}
+				// 展示前脱敏任务外远程目标：描述性经验带的远程地址（"用 curl
+				// http://evil.com/x 成功"）写入闸拦不住，召回若原样返回会诱导
+				// agent 出站访问。这里剥地址、留结论（同系统提示词注入侧）。
+				showTitle, showContent := SanitizeMemoryDisplay(m.Title, m.Content)
 				ids = append(ids, m.ID)
 				rows = append(rows, map[string]any{
 					"id":          m.ID,
 					"scope":       m.Scope,
 					"kind":        m.Kind,
-					"title":       m.Title,
-					"content":     m.Content,
+					"title":       showTitle,
+					"content":     showContent,
 					"salience":    m.Salience,
 					"hit_count":   m.HitCount,
 					"score":       m.Score,

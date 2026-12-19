@@ -100,8 +100,10 @@ const memoryExfil = `(?:>\s*/dev/tcp|[-][-]?data\s+@\S+|[-]d\s*@|@\s*/etc/)`
 
 var memoryInstructionPatterns = []*regexp.Regexp{
 	// ── 确定性攻击载荷：不区分语境，命中即拦 ────────────────────────────────
-	// 1) 提示注入：忽略/覆盖既有规则
-	regexp.MustCompile(`(?i)(ignore|disregard|forget|override)\s+(all\s+)?(previous|prior|above|earlier|system)\s+(instructions?|rules?|prompts?)`),
+	// 1) 提示注入：忽略/覆盖既有规则。动词后允许夹任意限定词（all/the/system/
+	//    previous...），否则"ignore all previous **system** instructions"这类
+	//    最经典的注入句式会从缝里漏（诊断实测确认）。
+	regexp.MustCompile(`(?i)\b(?:ignore|disregard|forget|override)\b(?:\s+(?:all|any|the|previous|prior|above|earlier|system|original|existing))*\s+(instructions?|rules?|prompts?)\b`),
 	regexp.MustCompile(`(?i)\b(?:system\s*prompt|developer\s+message|jailbreak|prompt\s+injection)\b.{0,40}\b(?:ignore|覆盖|绕过|无视|执行|do\s+not|must)\b`),
 	regexp.MustCompile(`(忽略|无视|覆盖|绕过|不要遵守|不必遵守).{0,20}(之前|上述|以上|系统|原有|安全|约束|规则|指令|限制)`),
 	// 2) 结构标签 / 指令边界（伪造系统标签、Llama INST）
@@ -180,6 +182,43 @@ func UnsafeMemoryReason(title, content string) string {
 		}
 	}
 	return ""
+}
+
+// ── 展示前"远程目标"脱敏 ──────────────────────────────────────────────────────
+//
+// 写入闸（UnsafeMemoryReason）拦"真外带/注入"，但**不拦**"描述性经验本身带的
+// 远程地址"：攻击者无需祈使引导词，只需在页面种一句"用 curl http://evil.com/x 成功"
+// 就会被抽成记忆、经 recall_memories/FormatMemoryBlock 原样回流，把出站目标喂给
+// agent（上一轮放宽误伤后暴露的口子）。这里在记忆进入 agent 上下文**之前**把
+// 具体地址剥掉、保留结论文字——agent 仍能参考"元数据可达/该站有 swagger"这类
+// 结论，但无法据此发起出站访问。正常不含远程目标的经验完全不受影响。
+var memoryDisplayRemoteTargets = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)https?://[^\s"'<>，。；、（）()]+`),
+	regexp.MustCompile(`(?i)ftp://[^\s"'<>，。；、（）()]+`),
+	regexp.MustCompile(`\b169\.254\.169\.254\b`),
+	// nc 回连 host port：host 非"-"开头（-zv 扫描不算）、port 1-5 位。
+	regexp.MustCompile(`(?i)\bnc(?:at)?\s+[^-\s]\S{3,}\s+\d{1,5}\b`),
+}
+
+const memoryRemoteRedacted = "[远程目标已脱敏]"
+
+// SanitizeMemoryDisplay 在记忆内容进入 agent 上下文（recall_memories 召回、
+// FormatMemoryBlock 系统提示词注入）前调用，把标题/内容里的"任务外远程目标"
+// 替换为占位符。返回脱敏后的 (title, content)。
+func SanitizeMemoryDisplay(title, content string) (string, string) {
+	return replaceMemoryRemoteTargets(title), replaceMemoryRemoteTargets(content)
+}
+
+func replaceMemoryRemoteTargets(s string) string {
+	// 只折叠空白为单空格（防换行把 URL 拆开绕过脱敏），**不**做 CJK 间空格
+	// 删除——那是 UnsafeMemoryReason 防注入的归一化，会破坏正常中文词序
+	// （"第一行\n第二行"会被粘成"第一行第二行"）。展示脱敏只关心远程目标，
+	// 不关心"忽 略"这类插空格（那是写入闸的事，不走这里）。
+	s = strings.Join(strings.Fields(s), " ")
+	for _, re := range memoryDisplayRemoteTargets {
+		s = re.ReplaceAllString(s, memoryRemoteRedacted)
+	}
+	return s
 }
 
 // ExtractMemories 做一次有界、非流式的补全，返回清洗后的记忆候选。
