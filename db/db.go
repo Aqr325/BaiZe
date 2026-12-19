@@ -407,12 +407,25 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
 // agent keys that should see it by default. The skill FILES themselves live on the
 // filesystem (SkillDir, loaded by norma at runtime); DB only carries this visibility
-// binding. Skills omitted here (e.g. playwright-cli, scopesentry) ship invisible by
-// default — the user turns them on per-agent when needed. scopesentry additionally
-// declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
-// that MCP is enabled/configured.
+// binding. Skills omitted here (e.g. playwright-cli, scopesentry, security-audit,
+// hunt-*/ctf-*) ship invisible by default — the user turns them on per-agent when
+// needed. scopesentry/security-audit additionally declare `mcps: ScopeSentry`,
+// which only takes effect once they're made visible AND that MCP is enabled.
+//
+// 绑定原则（"技能搭配更好"，2026-12-19 修订）：
+//   - 只默认绑「纯本地方法学」技能（SKILL.md + 结构化 md，无外部 MCP/服务依赖）：
+//     绑了立即生效、零副作用，不会因 MCP 未配置而静默失效。
+//   - 依赖外部 MCP 的技能（scopesentry/security-audit/playwright-cli）与
+//     按需专项（hunt-*/ctf-* 各漏洞类）保持用户按需启用，避免"可见但未生效"
+//     造成误解，也避免把 Skill meta-tool 列表撑得过长。
+//   - pentest/worker 是独立渗透执行链，绑核心方法学（渗透流程 + 证据链 +
+//     红队索引）；mainagent 复测/收尾也需要证据链把关；auto 平台操作已够
+//     api-recon；asset_mapper 资产梳理用 scopesentry（依赖 MCP，按需）。
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"auto", "pentest", "worker"},
+	"api-recon":         {"auto", "pentest", "worker"},
+	"pentest-assistant": {"pentest", "worker"},
+	"evidence-chain":    {"pentest", "worker", "mainagent"},
+	"red-team-ops":      {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

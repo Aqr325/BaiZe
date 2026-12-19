@@ -96,10 +96,16 @@ func (sq *SideQuestions) publish(snap sidequestion.Snapshot) {
 	sq.pending[key] = snap
 }
 
-// flushLoop 每 250ms 落库一批 pending 快照，ctx 结束时冲刷余量后退出。
+// flushLoop 每 1s 落库一批 pending 快照，ctx 结束时冲刷余量后退出。
+//
+// 降频说明（CPU 占用率优化，2026-12-19）：原 250ms 是常驻循环——进程整个
+// 生命周期每 250ms 醒来一次判空（空批快速路径虽已避免重建 map，但仍每
+// 250ms 唤醒一次，空闲期每秒 4 次空转）。checkpoint 快照本质是低频持久化
+// 检查点（秒级以上粒度），1s 落库延迟完全可接受，而常驻空转降为 75% 的
+// 唤醒。flush 语义（批量落库、去重、失败重试）不变。
 func (sq *SideQuestions) flushLoop(ctx context.Context) {
 	defer close(sq.done)
-	tick := time.NewTicker(250 * time.Millisecond)
+	tick := time.NewTicker(1 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
