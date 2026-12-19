@@ -111,6 +111,7 @@ func checkGoalAcceptance(goalNode *db.Node, measure goalMeasurer) (bool, string)
 				continue // 观测不可用 → 不拦
 			}
 			if got.CoveragePct+1e-9 < q.threshold {
+				// CoveragePct 是 0..100 的百分比（见 goalMeasure 注释），直接用 %.1f%%。
 				reasons = append(reasons, fmt.Sprintf("目标要求「%s」，实测覆盖度 %.1f%% < %.1f%%", q.expr, got.CoveragePct, q.threshold))
 			}
 		case "findings":
@@ -173,8 +174,16 @@ func (t *ToolSet) goalMeasurer() goalMeasurer {
 			}
 		}
 		if t.as != nil && !t.coverageDisabled {
-			if cov, err := t.as.TaskCoverage(t.taskID, explorationID(t.ts)); err == nil && cov != nil && cov.Enabled && cov.ScopeRows > 0 && cov.Denominator > 0 && cov.Pct != nil && !math.IsNaN(*cov.Pct) {
-				m.CoveragePct = *cov.Pct
+			// ⚠️ 不能看 cov.Enabled：db.AssetStore.TaskCoverage() 从不填这个字段
+			//（零值 false），只有 HTTP handler 走的 TaskCoverageWithSources 路径
+			// 才置 true。用它会让覆盖度维度恒 fail-open——抽查脚本抓到的真洞。
+			// 开关以 ToolSet.coverageDisabled 为准：它由 as.CoverageEnabled(taskID)
+			// 在 planner/worker/mainagent 初始化时写入，是任务的真实设置。
+			if cov, err := t.as.TaskCoverage(t.taskID, explorationID(t.ts)); err == nil && cov != nil && cov.ScopeRows > 0 && cov.Denominator > 0 && cov.Pct != nil && !math.IsNaN(*cov.Pct) {
+				// db.Coverage.Pct 是 Tested/Denominator 的 0..1 比例；goalMeasure
+				// 和 parseQuantifiedGoals 都用 0..100 百分比，这里必须 ×100，
+				// 否则"覆盖度 40%"实测 0.4 会被当成 0.4% 判未达标。
+				m.CoveragePct = *cov.Pct * 100
 				m.CoverageAvail = true
 			}
 		}
