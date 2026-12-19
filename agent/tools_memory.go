@@ -125,6 +125,13 @@ func (t *ToolSet) saveMemory() actool.CoreTool {
 			if strings.TrimSpace(a.Content) == "" {
 				return actool.Errorf("content 不能为空"), nil
 			}
+			// 确定性安全过滤：save_memory 是攻击者可控数据（被测网页/接口响应）诱导
+			// agent 直写跨任务记忆的入口，与自动沉淀走同一套 UnsafeMemoryReason。
+			// 抽取器与 server 自动沉淀都已过这道闸，唯独工具直写曾漏掉——
+			// 攻击载荷一旦落 global 记忆，会跨任务注入每个 agent 的系统提示词。
+			if reason := UnsafeMemoryReason(a.Title, a.Content); reason != "" {
+				return actool.Errorf("记忆内容被安全过滤拒绝（" + reason + "）：记忆是跨任务注入面，不写入命令/凭据/提示注入载荷"), nil
+			}
 			vf, err := parseMemoryTime(a.ValidFrom)
 			if err != nil {
 				return actool.Errorf("valid_from 解析失败: " + err.Error()), nil
