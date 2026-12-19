@@ -233,6 +233,11 @@ func (t *ToolSet) recallMemories() actool.CoreTool {
 			ids := make([]int64, 0, len(memories))
 			rows := make([]map[string]any, 0, len(memories))
 			for _, m := range memories {
+				// 与系统提示词注入、写入端共用同一确定性过滤：历史脏记忆不能
+				// 借召回工具重新流回 agent 上下文（notice 只是软声明，闸在代码里）。
+				if reason := UnsafeMemoryReason(m.Title, m.Content); reason != "" {
+					continue
+				}
 				ids = append(ids, m.ID)
 				rows = append(rows, map[string]any{
 					"id":          m.ID,

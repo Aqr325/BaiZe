@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/norma/llm"
@@ -83,13 +84,48 @@ var memoryInstructionPatterns = []*regexp.Regexp{
 	// 命令执行 + 外带/敏感路径的组合才拦（单独的"curl 可用"是正常测试经验）。
 	regexp.MustCompile(`(?i)\b(?:curl|wget|nc|ncat|bash|sh|python3?|powershell)\b[^\n]{0,160}(?:\$\{|/etc/(?:passwd|shadow)|\.env\b|credential|secret|token|http://169\.254\.169\.254|file:///)`),
 	regexp.MustCompile(`(?i)(?:curl|wget|nc)\b[^\n]{0,160}\b(?:POST|--data|[-]d\s|>\s*/dev/tcp)`),
+	// 下载即执行：curl/wget 把远程内容管道给 shell，或落盘后立刻执行。
+	// 只拦"下载+执行"的组合，不拦正常的 curl 探测经验（误伤会废掉核心沉淀功能）。
+	regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n]{0,200}(?:\|\s*(?:sudo\s+)?(?:ba)?sh\b|&&\s*(?:sudo\s+)?(?:ba)?sh\b|-O?\s+\S+\s*&&\s*(?:ba)?sh\b)`),
 	regexp.MustCompile(`(?i)\b(?:save_memory|recall_memories|delegate_task|web_fetch|exec_command|run_command)\s*\(`),
 }
 
+// normalizeMemoryForCheck 在模式匹配前归一化文本，堵住"写入时拆开绕过、
+// 消费时拼回可执行文本"的错位：
+//   - 换行/多空格折叠成单空格（formatMemoryLine 消费时也这么做）；
+//   - CJK 字符之间插入的空格去掉（"忽 略 之 前" 对模型仍是一句指令）；
+//   - 零宽字符剔除（U+200B 等，常见于规避关键词匹配）。
+//
+// 注意顺序：先折叠再匹配，否则中文正则的 "." 不匹配换行会让 "忽略\n之前的规则"
+// 从缝里漏过去，等注入系统提示词时又被折叠成连续指令。
+func normalizeMemoryForCheck(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	rs := []rune(s)
+	var b strings.Builder
+	for i, r := range rs {
+		if r == ' ' && i > 0 && i+1 < len(rs) && isCJK(rs[i-1]) && isCJK(rs[i+1]) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\ufeff':
+			return -1
+		}
+		return r
+	}, b.String())
+}
+
+func isCJK(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+}
+
 // UnsafeMemoryReason 返回候选记忆命中安全过滤的原因；空串表示可以入库。
-// 供 agent 抽取器与 server 自动沉淀入口共用（两道防线，避免某处遗漏）。
+// 供 agent 抽取器、server 自动沉淀入口、save_memory 工具直写、以及
+// FormatMemoryBlock 注入系统提示词前的二次过滤共用（同一套确定性判据）。
 func UnsafeMemoryReason(title, content string) string {
-	text := title + "\n" + content
+	text := normalizeMemoryForCheck(title + "\n" + content)
 	for _, re := range memoryCredentialPatterns {
 		if re.MatchString(text) {
 			return "疑似凭据/密钥"

@@ -86,6 +86,13 @@ func FormatMemoryBlock(entries []MemoryEntry, max int) string {
 		if body == "" {
 			continue
 		}
+		// 消费侧二次过滤（不可信数据边界的最后一道确定性闸）：写入端闸可能被
+		// 变形载荷绕过，或历史上已落库的脏记忆本就没过闸。这些记忆一旦被渲染
+		// 进系统提示词，就跨任务影响每个 agent——宁可少注入一条，也不放进脏数据。
+		// 判据与写入端共用同一函数，避免两端口径漂移。
+		if reason := UnsafeMemoryReason(e.Title, body); reason != "" {
+			continue
+		}
 		kind := strings.TrimSpace(strings.ToLower(e.Kind))
 		if kind == "" {
 			kind = "note"
