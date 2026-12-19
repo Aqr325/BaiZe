@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -496,5 +497,55 @@ func TestProxyReconnectSettingsSuccessGuardsGenerationZero(t *testing.T) {
 	}
 	if after.ReconnectGeneration != before.ReconnectGeneration || after.ReconnectNextAt != before.ReconnectNextAt || after.ReconnectLastError != before.ReconnectLastError {
 		t.Fatalf("generation-zero stale settings success wiped state: before=%+v after=%+v", before, after)
+	}
+}
+
+// TestProxyReconnectSharesSingleProbeAcrossPausedTasks locks the reconnect-storm
+// fix: N paused tasks all probe the SAME global proxy (s.m.GlobalProxy()), so a
+// single tick must run the probe exactly once — not N times — and every eligible
+// task shares that one result. Before the fix each task ran its own 10s-timeout
+// probe, so 8 paused tasks produced 8 duplicate network probes and, on fast
+// failure (connection refused/reset), 8 duplicate reconnect log lines in the
+// same second.
+func TestProxyReconnectSharesSingleProbeAcrossPausedTasks(t *testing.T) {
+	const taskCount = 3
+	tasks := make(map[string]*Task, taskCount)
+	ids := make([]string, 0, taskCount)
+	for i := 0; i < taskCount; i++ {
+		id := fmt.Sprintf("paused-%d", i)
+		// 裸构造（不依赖 PG）：Status=running 非终态、PauseReason 为代理暂停、
+		// ReconnectNextAt=0 让本轮立即 eligible。
+		tasks[id] = &Task{ID: id, Status: "running", PauseReason: "paused_by_proxy", ReconnectNextAt: 0}
+		ids = append(ids, id)
+	}
+	m := &Manager{globalProxy: "http://proxy.invalid", tasks: tasks}
+	s := &Server{m: m, ctx: context.Background()}
+	probeCalls := 0
+	s.proxyProbe = func(context.Context, string, string, []string, time.Duration) egressProbeResult {
+		probeCalls++
+		return egressProbeResult{Error: "proxy down"}
+	}
+	s.proxyReconnectTick()
+	if probeCalls != 1 {
+		t.Fatalf("expected 1 shared probe across %d paused tasks, got %d", taskCount, probeCalls)
+	}
+	for _, id := range ids {
+		task := tasks[id]
+		st := task.lifecycleSnapshot()
+		if st.PauseReason != "paused_by_proxy" {
+			t.Fatalf("task %s pause reason=%q, want paused_by_proxy", id, st.PauseReason)
+		}
+		if st.ReconnectAttempt != 1 {
+			t.Fatalf("task %s attempt=%d, want 1", id, st.ReconnectAttempt)
+		}
+		if st.ReconnectExhausted {
+			t.Fatalf("task %s unexpectedly exhausted at attempt 1/%d", id, st.ReconnectMax)
+		}
+		if st.ReconnectNextAt <= 0 {
+			t.Fatalf("task %s next retry not scheduled", id)
+		}
+		if st.ReconnectLastError != "proxy down" {
+			t.Fatalf("task %s last error=%q, want proxy down", id, st.ReconnectLastError)
+		}
 	}
 }

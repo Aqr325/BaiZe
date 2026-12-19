@@ -272,6 +272,16 @@ func (s *Server) proxyReconnectTick() {
 	}
 	now := time.Now().Unix()
 	max, interval := s.proxyReconnectConfig()
+	// 本 tick 内共享一次探测结果。所有 paused_by_proxy 任务走的是同一个全局代理
+	// （s.m.GlobalProxy()），逐个任务独立 runProxyProbe 是纯浪费：每个最多 10s
+	// 超时地重复探测同一条链路，而在快速失败（connection refused/reset）时，
+	// 8 个 paused 任务会在同一秒串行完成 8 次探测并刷 8 条 reconnect 日志——
+	// 这既是 CPU/网络浪费，也让真实故障在日志里被重复计数掩盖。
+	// 懒加载：只在真的有 eligible 任务时才探测，避免空转探测。
+	var sharedProbe *egressProbeResult
+	probed := false
+	failedCount, failedAttempt := 0, 0
+	failedError := ""
 	for _, t := range s.m.List() {
 		st := t.lifecycleSnapshot()
 		if isTerminalStatus(st.Status) {
@@ -302,7 +312,12 @@ func (s *Server) proxyReconnectTick() {
 		if !claimed {
 			continue
 		}
-		res := s.runProxyProbe(context.Background(), s.m.GlobalProxy(), "", s.m.egressProbes(), 10*time.Second)
+		if !probed {
+			res := s.runProxyProbe(context.Background(), s.m.GlobalProxy(), "", s.m.egressProbes(), 10*time.Second)
+			sharedProbe = &res
+			probed = true
+		}
+		res := *sharedProbe
 		if res.OK {
 			s.proxyReconnectSuccessWithGuards(map[string]proxyReconnectGuard{
 				t.ID: {generation: round, attempt: attempt, checkAttempt: true},
@@ -320,7 +335,21 @@ func (s *Server) proxyReconnectTick() {
 			v.ReconnectExhausted = exhausted
 			v.ReconnectLastError = err
 		})
-		log.Printf("[proxy] reconnect attempt %d/%d failed: %s", attempt, max, err)
+		if failedCount == 0 {
+			failedAttempt = attempt
+			failedError = err
+		}
+		failedCount++
+	}
+	// 汇总日志：N 个任务共享同一探测结果（同一全局代理），原本每个任务各打一条
+	// 导致快速失败时同秒刷屏，真实故障被重复计数掩盖。单任务保持原日志格式。
+	switch failedCount {
+	case 0:
+		// 无可探测任务，静默。
+	case 1:
+		log.Printf("[proxy] reconnect attempt %d/%d failed: %s", failedAttempt, max, failedError)
+	default:
+		log.Printf("[proxy] reconnect attempt %d/%d failed for %d task(s): %s", failedAttempt, max, failedCount, failedError)
 	}
 }
 
