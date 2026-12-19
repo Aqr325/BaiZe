@@ -210,11 +210,22 @@ func SanitizeMemoryDisplay(title, content string) (string, string) {
 }
 
 func replaceMemoryRemoteTargets(s string) string {
-	// 只折叠空白为单空格（防换行把 URL 拆开绕过脱敏），**不**做 CJK 间空格
+	// 折叠空白为单空格（防换行把 URL 拆开绕过脱敏），**不**做 CJK 间空格
 	// 删除——那是 UnsafeMemoryReason 防注入的归一化，会破坏正常中文词序
 	// （"第一行\n第二行"会被粘成"第一行第二行"）。展示脱敏只关心远程目标，
 	// 不关心"忽 略"这类插空格（那是写入闸的事，不走这里）。
 	s = strings.Join(strings.Fields(s), " ")
+	// 但零宽字符必须剔：写入闸的 normalizeMemoryForCheck 删零宽，展示脱敏若
+	// 不删，攻击者把零宽插在 scheme 与 "://" 之间（http\u200b://evil.com）就能让
+	// https?:// 正则匹配不到——写入闸（删零宽后判为干净）放行、入库保留零宽、
+	// 展示脱敏漏，地址绕过脱敏原样回流（诊断实测确认）。只删零宽，不删 CJK 空格。
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\ufeff':
+			return -1
+		}
+		return r
+	}, s)
 	for _, re := range memoryDisplayRemoteTargets {
 		s = re.ReplaceAllString(s, memoryRemoteRedacted)
 	}

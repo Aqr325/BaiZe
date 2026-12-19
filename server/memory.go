@@ -63,6 +63,31 @@ func (s *Server) memoryStore() *db.MemoryStore {
 	return s.m.pg.Memories()
 }
 
+// sanitizeMemoryDisplay 把记忆条目的 Title/Content 做展示前脱敏（复用 agent 侧
+// 的 SanitizeMemoryDisplay），返回脱敏后的副本。
+//
+// 为什么 REST 端点也要过这道闸：记忆进 agent 上下文有两条链（FormatMemoryBlock
+// 系统提示词注入、recall_memories 工具），都已接脱敏；但 server REST 的记忆读
+// 端点（list/recall/graph）是第三条展示面，直出原始 Content。管理 UI 显示原始
+// 远程地址，管理员复制进新任务的提示词即地址回流——与 agent 侧口径必须一致，
+// 不能让 UI 看到一个 agent 永远看不到的地址。
+func sanitizeMemoryDisplay(m db.Memory) db.Memory {
+	t, c := agent.SanitizeMemoryDisplay(m.Title, m.Content)
+	m.Title, m.Content = t, c
+	return m
+}
+
+// sanitizeMemoryListDisplay 批量脱敏，就地改写切片（列表/召回查询返回指针切片）。
+func sanitizeMemoryListDisplay(mems []*db.Memory) {
+	for _, m := range mems {
+		if m == nil {
+			continue
+		}
+		t, c := agent.SanitizeMemoryDisplay(m.Title, m.Content)
+		m.Title, m.Content = t, c
+	}
+}
+
 // GET /api/memories — 列表（管理界面）。
 func (s *Server) listMemories(w http.ResponseWriter, r *http.Request) {
 	ms := s.memoryStore()
@@ -85,6 +110,8 @@ func (s *Server) listMemories(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "查询失败: "+err.Error())
 		return
 	}
+	// 管理列表也是展示面：脱敏远程目标，与 agent 侧 recall/注入口径一致。
+	sanitizeMemoryListDisplay(mems)
 	writeJSON(w, 200, map[string]any{"total": total, "memories": mems})
 }
 
@@ -102,6 +129,13 @@ func (s *Server) createMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Source == "" {
 		in.Source = "user"
+	}
+	// 与 save_memory 工具、自动沉淀同一道确定性闸：REST 写端点是第三写入面，
+	// 不过闸就能把命令/凭据/提示注入载荷直接写进 global 记忆（全局记忆会注入
+	// 所有任务），agent 读取侧虽有二道闸兜底，但写入端必须拦住脏数据落地。
+	if reason := agent.UnsafeMemoryReason(in.Title, in.Content); reason != "" {
+		writeErr(w, 400, "记忆内容被安全过滤拒绝（"+reason+"）：记忆是跨任务注入面，不写入命令/凭据/提示注入载荷")
+		return
 	}
 	m, created, err := ms.Put(r.Context(), in)
 	if err != nil {
@@ -150,6 +184,22 @@ func (s *Server) updateMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Status != nil {
 		patch.Status = *body.Status
+	}
+	// 更新内容/标题也是写入面：与 createMemory 同一道闸。判定用本次要写入的
+	// 部分（body 里的新值，不是 patch 的零值——patch.Title 是 string 无 nil 语义），
+	// 防绕过 create 走 update 写入脏数据。只改 status/salience 时无新文本，跳过。
+	curTitle, curContent := "", ""
+	if body.Title != nil {
+		curTitle = *body.Title
+	}
+	if body.Content != nil {
+		curContent = *body.Content
+	}
+	if curTitle != "" || curContent != "" {
+		if reason := agent.UnsafeMemoryReason(curTitle, curContent); reason != "" {
+			writeErr(w, 400, "记忆内容被安全过滤拒绝（"+reason+"）：记忆是跨任务注入面，不写入命令/凭据/提示注入载荷")
+			return
+		}
 	}
 	m, err := ms.Update(r.Context(), id, patch)
 	if err != nil {
@@ -226,6 +276,9 @@ func (s *Server) recallMemories(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = ms.Touch(r.Context(), ids)
 	}
+	// 这是"试试你能用上什么"的预览——必须与 agent 实际召回看到的一致，
+	// 否则 UI 展示的地址 agent 根本看不到（且可能被复制回新任务）。
+	sanitizeMemoryListDisplay(mems)
 	writeJSON(w, 200, map[string]any{"count": len(mems), "memories": mems})
 }
 
@@ -307,6 +360,20 @@ func (s *Server) memoryEntityGraph(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 400, "图谱查询失败: "+err.Error())
 		return
+	}
+	// 图谱里也含记忆正文（中心记忆 + 关联记忆）：同 list/recall 一样脱敏远程目标。
+	if graph != nil {
+		if graph.Memory != nil {
+			t, c := agent.SanitizeMemoryDisplay(graph.Memory.Title, graph.Memory.Content)
+			graph.Memory.Title, graph.Memory.Content = t, c
+		}
+		for _, rm := range graph.Related {
+			if rm == nil {
+				continue
+			}
+			t, c := agent.SanitizeMemoryDisplay(rm.Title, rm.Content)
+			rm.Title, rm.Content = t, c
+		}
 	}
 	writeJSON(w, 200, graph)
 }
