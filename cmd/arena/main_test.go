@@ -126,3 +126,47 @@ func TestBuildGoalVirtualQuestion(t *testing.T) {
 		t.Errorf("虚拟题 goal 应含题目说明:\n%s", g)
 	}
 }
+
+// TestFilterExcludedDropsTemplateFlag 验证题目描述内嵌的答案模板被排除。
+func TestFilterExcludedDropsTemplateFlag(t *testing.T) {
+	goal := "提交形式：flag{SSH用户名_IP_恶意服务名称(不包括后缀)_DNS域名}"
+	src := `{"goal":"` + goal + `","findings":[{"evidence":"真实 flag{real_1}"}]}`
+	flags := ExtractFlags(src)
+	if len(flags) == 0 {
+		t.Fatalf("应至少提取到候选 flag")
+	}
+	filtered := filterExcluded(flags, []string{goal})
+	if len(filtered) != 1 || filtered[0] != "flag{real_1}" {
+		t.Fatalf("排除模板后应只剩真实 flag, got %v", filtered)
+	}
+}
+
+// TestFilterExcludedNoExclude 验证无排除文本时原样返回。
+func TestFilterExcludedNoExclude(t *testing.T) {
+	flags := []string{"flag{a}", "flag{b}"}
+	if got := filterExcluded(flags, nil); len(got) != 2 {
+		t.Fatalf("无排除应返回全部, got %v", got)
+	}
+}
+
+// TestStripHTML 验证题目描述 HTML 标签被清理、块级标签换行。
+func TestStripHTML(t *testing.T) {
+	in := "<p>某部门采用 express 搭建服务</p><p>某些接口只能特定 IP 访问</p>"
+	want := "某部门采用 express 搭建服务\n某些接口只能特定 IP 访问"
+	if got := stripHTML(in); got != want {
+		t.Fatalf("stripHTML 不符:\n got=%q\nwant=%q", got, want)
+	}
+}
+
+// TestBuildGoalStripsHTML 验证 buildGoal 的 goal 不含 HTML 标签。
+func TestBuildGoalStripsHTML(t *testing.T) {
+	q := arena.Question{Title: "天潢星", Content: "<p>AI WAF 能拦截 SQL 注入</p>", Difficult: 1}
+	inst := arena.DeployResult{DockerUUID: "virtual-x", DeployMode: 2}
+	g := buildGoal(q, inst)
+	if strings.Contains(g, "<p>") || strings.Contains(g, "</p>") {
+		t.Fatalf("goal 不应含 HTML 标签:\n%s", g)
+	}
+	if !strings.Contains(g, "AI WAF 能拦截 SQL 注入") {
+		t.Fatalf("goal 应含清理后的描述:\n%s", g)
+	}
+}

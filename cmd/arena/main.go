@@ -7,6 +7,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -116,6 +118,12 @@ func main() {
 		for i, q := range qs {
 			log.Printf("[arena]   %2d. %s（难度 %d，类型 %d，uuid=%s）",
 				i+1, q.Title, q.Difficult, q.QuestionType, q.UUID)
+			if p := joinPoints(q.Points); p != "" {
+				log.Printf("[arena]        考点：%s", p)
+			}
+			if q.Content != "" {
+				log.Printf("[arena]        描述：%s", clipText(q.Content, 140))
+			}
 		}
 		return
 	}
@@ -237,7 +245,7 @@ func solveOne(ctx context.Context, platform *arena.Client, baize *Baize, q arena
 		log.Printf("[arena] 题目 %s 白泽任务 #%s 等待异常: %v", q.Title, taskID, err)
 	}
 
-	flags := collectFlags(ctx, baize, taskID)
+	flags := collectFlags(ctx, baize, taskID, creq.Goal)
 	if len(flags) == 0 {
 		log.Printf("[arena] 题目 %s 未提取到候选 flag（白泽任务 %s）", q.Title, taskID)
 		return
@@ -355,7 +363,7 @@ func buildGoal(q arena.Question, inst arena.DeployResult) string {
 	var sb []string
 	sb = append(sb, fmt.Sprintf("RHG 赛题：%s", q.Title))
 	if q.Content != "" {
-		sb = append(sb, "题目说明："+q.Content)
+		sb = append(sb, "题目说明："+stripHTML(q.Content))
 	}
 	if p := joinPoints(q.Points); p != "" {
 		sb = append(sb, "考点："+p)
@@ -380,7 +388,9 @@ func buildGoal(q arena.Question, inst arena.DeployResult) string {
 }
 
 // collectFlags 从白泽任务 DTO、finding 列表、Markdown 报告三个源扫描候选 flag。
-func collectFlags(ctx context.Context, b *Baize, taskID string) []string {
+// excludeTexts 中的文本（如题目描述/任务 goal 里内嵌的答案模板）会被排除，
+// 避免把题目描述自带的「答案示例」当成候选提交。
+func collectFlags(ctx context.Context, b *Baize, taskID string, excludeTexts ...string) []string {
 	srcs := make([]string, 0, 3)
 	for _, get := range []func(context.Context) (string, error){
 		func(c context.Context) (string, error) { return b.RawTaskJSON(c, taskID) },
@@ -394,7 +404,28 @@ func collectFlags(ctx context.Context, b *Baize, taskID string) []string {
 		}
 		srcs = append(srcs, raw)
 	}
-	return ExtractFlags(srcs...)
+	return filterExcluded(ExtractFlags(srcs...), excludeTexts)
+}
+
+// filterExcluded 剔除出现在任一排除文本中的候选 flag（题目描述自带的模板）。
+func filterExcluded(flags []string, excludeTexts []string) []string {
+	if len(excludeTexts) == 0 {
+		return flags
+	}
+	out := make([]string, 0, len(flags))
+	for _, f := range flags {
+		drop := false
+		for _, ex := range excludeTexts {
+			if ex != "" && strings.Contains(ex, f) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // submitWithRetry 提交 flag，409（处理中）/429（限流）/5xx 指数退避重试。
@@ -448,4 +479,31 @@ func join(lines []string) string {
 		s += l
 	}
 	return s
+}
+
+// clipText 按字符（rune）截断，避免切断中文多字节字符。
+func clipText(s string, n int) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, "\n", " ")
+	r := []rune(s)
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n]) + "…"
+}
+
+// htmlTagRe 匹配 HTML 标签与常见实体，用于清理题目描述中的 <p>/<br>/&nbsp; 等。
+var htmlTagRe = regexp.MustCompile(`(?is)<[^>]*>|&nbsp;|&lt;|&gt;|&amp;|&quot;|&#39;`)
+
+// stripHTML 去掉 HTML 标签与常用实体，并把块级标签换成换行，保留可读文本。
+func stripHTML(s string) string {
+	if s == "" {
+		return s
+	}
+	// 先把块级闭合标签转成换行，便于 LLM 阅读分段。
+	s = strings.ReplaceAll(s, "</p>", "\n")
+	s = strings.ReplaceAll(s, "<br>", "\n")
+	s = strings.ReplaceAll(s, "<br/>", "\n")
+	s = htmlTagRe.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
 }
