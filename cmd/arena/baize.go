@@ -130,6 +130,7 @@ type CreateTaskReq struct {
 	WorkerCount     int    `json:"worker_count,omitempty"`
 	SeedFirstIntent *bool  `json:"seed_first_intent,omitempty"`
 	CoverageEnabled *bool  `json:"coverage_enabled,omitempty"`
+	LLMProfileID    *int64 `json:"llm_profile_id,omitempty"` // 指定白泽 LLM 配置；0/空=用激活配置
 }
 
 // CreateTask 创建并启动一个白泽任务，返回任务 ID。

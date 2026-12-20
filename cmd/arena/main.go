@@ -30,8 +30,9 @@ type options struct {
 	waitPoll     time.Duration
 	workerCount  int
 	seedIntent   bool
-	maxQuestions int  // 0 = 全部
-	selfCheck    bool // 只读自检：列题目并退出（不部署、不启白泽）
+	llmProfile   int64 // 白泽 LLM profile id；0=白泽激活配置
+	maxQuestions int   // 0 = 全部
+	selfCheck    bool  // 只读自检：列题目并退出（不部署、不启白泽）
 	// closeAfter 答题后是否关闭靶场释放配额（默认 true）
 	closeAfter bool
 	// resetOnce 配额满且无可复用实例时，尝试重置旧实例释放后重试一次
@@ -55,6 +56,7 @@ func parseOptions() options {
 	fs.DurationVar(&o.waitPoll, "wait-poll", 10*time.Second, "白泽任务状态轮询间隔")
 	fs.IntVar(&o.workerCount, "workers", 0, "每任务白泽 Worker 数（0=白泽默认）")
 	fs.BoolVar(&o.seedIntent, "seed-intent", true, "创建白泽任务时下发种子意图（CTF 单目标省 planner 轮）")
+	fs.Int64Var(&o.llmProfile, "llm-profile", 0, "白泽 LLM profile id（0=用白泽激活配置）")
 	fs.IntVar(&o.maxQuestions, "max-questions", 0, "最多处理题目数（0=全部）")
 	fs.BoolVar(&o.selfCheck, "selfcheck", false, "只读自检：列出任务题目并退出（不部署容器、不启动白泽）")
 	fs.BoolVar(&o.closeAfter, "close-after", true, "答题后关闭靶场释放节点配额")
@@ -236,6 +238,10 @@ func solveOne(ctx context.Context, platform *arena.Client, baize *Baize, q arena
 		WorkerCount:     o.workerCount,
 		SeedFirstIntent: &seed,
 		CoverageEnabled: cover,
+	}
+	if o.llmProfile > 0 {
+		pid := o.llmProfile
+		creq.LLMProfileID = &pid
 	}
 	taskID, err := baize.CreateTask(ctx, creq)
 	if err != nil {
