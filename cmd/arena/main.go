@@ -116,10 +116,13 @@ func main() {
 		}
 		log.Printf("[arena] 自检通过：平台返回 %d 道题目（base=%s）", len(qs), platform.BaseURL)
 		for i, q := range qs {
-			log.Printf("[arena]   %2d. %s（难度 %d，类型 %d，uuid=%s）",
-				i+1, q.Title, q.Difficult, q.QuestionType, q.UUID)
+			log.Printf("[arena]   %2d. %s（难度 %d，类型 %d，分类 %s，uuid=%s）",
+				i+1, q.Title, q.Difficult, q.QuestionType, catOr(q.Category.Title, "—"), q.UUID)
 			if p := joinPoints(q.Points); p != "" {
 				log.Printf("[arena]        考点：%s", p)
+			}
+			if q.AttachmentURL != "" {
+				log.Printf("[arena]        附件：%s", clipText(q.AttachmentURL, 90))
 			}
 			if q.Content != "" {
 				log.Printf("[arena]        描述：%s", clipText(q.Content, 140))
@@ -358,10 +361,14 @@ func waitReady(ctx context.Context, platform *arena.Client, dockerUUID string, v
 }
 
 // buildGoal 构造白泽任务目标。容器题给出可访问目标；虚拟题（描述题/附件题）
-// 无容器，直接把题目原文交给白泽推理作答。
+// 无容器，直接把题目原文交给白泽推理作答。附件题（attachment_url）给出下载
+// 地址，由白泽自行下载并分析（Crypto/Reverse/Misc 等题目内容在附件 zip 里）。
 func buildGoal(q arena.Question, inst arena.DeployResult) string {
 	var sb []string
 	sb = append(sb, fmt.Sprintf("RHG 赛题：%s", q.Title))
+	if q.Category.Title != "" {
+		sb = append(sb, "题目分类："+q.Category.Title)
+	}
 	if q.Content != "" {
 		sb = append(sb, "题目说明："+stripHTML(q.Content))
 	}
@@ -369,7 +376,11 @@ func buildGoal(q arena.Question, inst arena.DeployResult) string {
 		sb = append(sb, "考点："+p)
 	}
 	if inst.IsVirtual() || inst.AccessAddr() == "" {
-		sb = append(sb, "本题无靶场容器（描述题/附件题）：请依据题目说明直接推理出答案，答案形式为 {…} 型 flag。")
+		sb = append(sb, "本题无靶场容器（描述题/附件题），请直接分析作答，答案形式为 {…} 型 flag。")
+		if q.AttachmentURL != "" {
+			sb = append(sb, "题目附件（请下载后分析）："+q.AttachmentURL)
+			sb = append(sb, "请下载该附件（压缩包/流量/二进制等），解压分析并提取其中的 flag。")
+		}
 		return join(sb)
 	}
 	addr := inst.AccessAddr()
@@ -490,6 +501,14 @@ func clipText(s string, n int) string {
 		return string(r)
 	}
 	return string(r[:n]) + "…"
+}
+
+// catOr 空分类返回占位符。
+func catOr(s, dflt string) string {
+	if s == "" {
+		return dflt
+	}
+	return s
 }
 
 // htmlTagRe 匹配 HTML 标签与常见实体，用于清理题目描述中的 <p>/<br>/&nbsp; 等。

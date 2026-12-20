@@ -170,3 +170,21 @@ func TestBuildGoalStripsHTML(t *testing.T) {
 		t.Fatalf("goal 应含清理后的描述:\n%s", g)
 	}
 }
+
+// TestBuildGoalAttachmentQuestion 验证附件题（虚拟、无描述）goal 含附件 URL。
+func TestBuildGoalAttachmentQuestion(t *testing.T) {
+	q := arena.Question{
+		Title: "天京星", Content: "", Category: arena.Point{ID: 2, Title: "Crypto"},
+		AttachmentURL: "https://experimentation.oss-cn-beijing.aliyuncs.com/xx.zip",
+	}
+	inst := arena.DeployResult{DockerUUID: "virtual-x", DeployMode: 2}
+	g := buildGoal(q, inst)
+	for _, want := range []string{"Crypto", "experimentation.oss-cn-beijing.aliyuncs.com", "下载该附件"} {
+		if !strings.Contains(g, want) {
+			t.Fatalf("goal 缺 %q:/n%s", want, g)
+		}
+	}
+	if strings.Contains(g, "<p>") {
+		t.Fatalf("goal 不应含 HTML 标签:\n%s", g)
+	}
+}

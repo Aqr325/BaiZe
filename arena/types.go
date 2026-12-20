@@ -7,15 +7,17 @@ import (
 
 // Question 是题目对象（/openapi/v1/questions data[]）。
 type Question struct {
-	UUID         string  `json:"uuid"`
-	Title        string  `json:"title"`
-	Content      string  `json:"content"`
-	Difficult    int     `json:"difficult"`
-	IsSSH        int     `json:"is_ssh"`
-	UserName     string  `json:"user_name"`
-	WriteUp      int     `json:"write_up"`
-	QuestionType int     `json:"question_type"`
-	Points       []Point `json:"points"`
+	UUID          string  `json:"uuid"`
+	Title         string  `json:"title"`
+	Content       string  `json:"content"`
+	AttachmentURL string  `json:"attachment_url"` // 附件 zip 地址（Crypto/Reverse/Misc 等题）
+	Category      Point   `json:"category"`       // 分类 {id, title}
+	Difficult     int     `json:"difficult"`
+	IsSSH         int     `json:"is_ssh"`
+	UserName      string  `json:"user_name"`
+	WriteUp       int     `json:"write_up"`
+	QuestionType  int     `json:"question_type"`
+	Points        []Point `json:"points"`
 }
 
 // Point 是关联考点。
