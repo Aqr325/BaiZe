@@ -28,7 +28,8 @@ type options struct {
 	waitPoll     time.Duration
 	workerCount  int
 	seedIntent   bool
-	maxQuestions int // 0 = 全部
+	maxQuestions int  // 0 = 全部
+	selfCheck    bool // 只读自检：列题目并退出（不部署、不启白泽）
 	// closeAfter 答题后是否关闭靶场释放配额（默认 true）
 	closeAfter bool
 	// resetOnce 配额满且无可复用实例时，尝试重置旧实例释放后重试一次
@@ -53,6 +54,7 @@ func parseOptions() options {
 	fs.IntVar(&o.workerCount, "workers", 0, "每任务白泽 Worker 数（0=白泽默认）")
 	fs.BoolVar(&o.seedIntent, "seed-intent", true, "创建白泽任务时下发种子意图（CTF 单目标省 planner 轮）")
 	fs.IntVar(&o.maxQuestions, "max-questions", 0, "最多处理题目数（0=全部）")
+	fs.BoolVar(&o.selfCheck, "selfcheck", false, "只读自检：列出任务题目并退出（不部署容器、不启动白泽）")
 	fs.BoolVar(&o.closeAfter, "close-after", true, "答题后关闭靶场释放节点配额")
 	fs.BoolVar(&o.resetOnce, "reset-once", true, "配额满时先查后建、无可复用实例则重置旧实例后重试一次")
 	flag.Parse()
@@ -102,6 +104,22 @@ func main() {
 		SecretKey: o.secretKey,
 		TaskUUID:  o.taskUUID,
 	}, o.platformBase)
+
+	// 只读自检：不部署容器、不启动白泽，仅验证鉴权与路径并列出题目。
+	if o.selfCheck {
+		qs, err := fetchQuestions(ctx, platform)
+		if err != nil {
+			log.Printf("[arena] 自检失败: %v", err)
+			os.Exit(1)
+		}
+		log.Printf("[arena] 自检通过：平台返回 %d 道题目（base=%s）", len(qs), platform.BaseURL)
+		for i, q := range qs {
+			log.Printf("[arena]   %2d. %s（难度 %d，类型 %d，uuid=%s）",
+				i+1, q.Title, q.Difficult, q.QuestionType, q.UUID)
+		}
+		return
+	}
+
 	baize := NewBaize(o.baizeURL)
 
 	// 白泽认证：status → init（首次）→ login 拿 JWT。后续所有任务请求自动带 Bearer。

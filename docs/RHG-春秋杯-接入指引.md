@@ -39,6 +39,21 @@ HTTP API 被驱动。这样 arena 可独立跑测试，且永不因白泽内部�
 | `TestVirtualQuestionContract` | 虚拟题（deploy_mode=2）契约 |
 | `TestExtractFlags*` | flag 多源提取 + JSON 噪声过滤 |
 
+**联网只读自检**（拿真实凭证验证鉴权 + 路径，不部署容器、不启动白泽）：
+
+```bash
+./.toolchain/go/bin/go run ./cmd/arena -selfcheck \
+  -ak <access_key> -sk <secret_key> -task <task_uuid>
+```
+
+通过时打印「自检通过：平台返回 N 道题目」并逐题列出标题/难度/类型/uuid。
+
+> ⚠️ **base_url 陷阱**：平台「获取接入配置」显示的 `base_url` 以 `/openapi` 结尾
+> （如 `https://ai-admin.ichunqiu.com/openapi`）。但 arena 的接口路径常量**已含**
+> `/openapi/v1/...`，故 `-platform` **不要**填平台显示的 base_url（否则拼成
+> `/openapi/openapi/...` 404），保持默认 `https://ai-admin.ichunqiu.com` 即可，
+> 或用 `-platform https://ai-admin.ichunqiu.com`。
+
 ## 三、平台对接总览
 
 | 项 | 本地模式 | 托管模式 |
@@ -108,6 +123,12 @@ arena 启动后先对白泽做认证（`status → init（首次设密码）→ 
 | `-close-after` | true | 答题后关闭靶场**释放节点配额**（必开） |
 | `-seed-intent` | true | 下发种子意图，CTF 单目标省 planner 轮 |
 | `-baize-pass` | 空 | 白泽管理员密码；也可用环境变量 `BAIZE_ADMIN_PASSWORD` |
+| `-selfcheck` | false | 只读自检：列题目并退出（不部署、不启白泽） |
+
+> **`-concurrent` 必须 ≤ 平台「并发节点数」。** 平台「获取接入配置」面板会显示
+> 当前任务的节点数（如 `1 节点`）。默认 `-concurrent 3` 只适用于 3 节点以上；
+> 1 节点的任务必须用 `-concurrent 1`，否则下发会返回 400「节点数量超过限制」
+> （该错误可恢复，arena 会先查后建，但白白浪费轮次）。
 
 ### 4.5 观察点
 
