@@ -144,7 +144,9 @@ FROM group_members WHERE room_id=$1 ORDER BY position`, roomID)
 			&targetJSON, &profileID, &agentKey, &m.Position); err != nil {
 			return nil, err
 		}
-		if targetJSON != "" && targetJSON != "{}" {
+		// "null" is json.Marshal(nil *Target); "{}" is a target with no fields
+		// set. Both mean "no explicit target" -> the member is local.
+		if targetJSON != "" && targetJSON != "{}" && targetJSON != "null" {
 			var t group.Target
 			if err := json.Unmarshal([]byte(targetJSON), &t); err == nil {
 				m.Target = &t

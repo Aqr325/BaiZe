@@ -87,6 +87,15 @@ func (t *Trace) Start(id, tool string, input []byte) {
 // WithCall claims the event before model review starts, so subsequent tools
 // cannot change this approval's context while the judge is running.
 func WithCall(ctx context.Context, tool string, input []byte) context.Context {
+	// Idempotent: applyIntercept claims the event, then ruleTail/fenceAsk re-enter
+	// with the SAME event (applyIntercept → ruleTail / fenceAsk). Re-running the
+	// claim would find the call already claimed → no candidate → clobber the
+	// claimed audit with a default (empty ToolUseID, Correlation=unavailable),
+	// losing the exact correlation that later binds the tool result. The first
+	// claim is authoritative; keep it.
+	if _, ok := ctx.Value(callKey{}).(db.InterceptAudit); ok {
+		return ctx
+	}
 	t, _ := ctx.Value(traceKey{}).(*Trace)
 	a := db.InterceptAudit{Correlation: "unavailable", InputDigest: digestInput(input), CapturedAt: time.Now().UTC()}
 	if t != nil {
