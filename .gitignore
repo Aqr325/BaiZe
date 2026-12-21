@@ -121,3 +121,4 @@ server/scenario_decisions.log
 
 # e2e test data (task transcripts / fixtures, never committed)
 /data-e2e/
+.env-test.sh

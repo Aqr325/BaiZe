@@ -43,7 +43,12 @@ func TestWorkerReviewContextAcrossToolCalls(t *testing.T) {
 	}
 	priorConfig := ic.GetJudgeConfig()
 	t.Cleanup(func() { _ = ic.SetEnabledTools(priorTools); _ = ic.SetJudgeConfig(priorConfig) })
-	const probeName = "ContextEvidenceProbe"
+	// shell_open: a shell tool, so ClassifyAction extracts a command surface and the
+	// A3 sudo pattern puts it in the P0-1 judge tier. "Bash" can't be used here —
+	// the worker already registers SandboxedDefaultTools' real Bash, which would
+	// shadow this probe. The judge only runs for A3+ calls (no-match path), so the
+	// probe must land there.
+	const probeName = "shell_open"
 	if err := ic.SetEnabledTools([]string{probeName}); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +59,7 @@ func TestWorkerReviewContextAcrossToolCalls(t *testing.T) {
 	ic.SetReviewer(func(_ context.Context, _ int64, _ string, in intercept.ReviewInput) (intercept.Decision, error) {
 		inputs = append(inputs, in)
 		action := "allow"
-		if string(in.Arguments) == `{"step":2}` {
+		if strings.Contains(string(in.Arguments), `"step":2`) {
 			action = "deny"
 		}
 		return intercept.Decision{Action: action, Message: "probe policy"}, nil
@@ -66,7 +71,7 @@ func TestWorkerReviewContextAcrossToolCalls(t *testing.T) {
 		if turn <= 2 {
 			events = []llm.StreamEvent{
 				{Type: llm.SEToolUseStart, ToolID: fmt.Sprintf("call-%d", turn), ToolName: probeName},
-				{Type: llm.SEToolInputJSON, Text: fmt.Sprintf(`{"step":%d}`, turn)},
+				{Type: llm.SEToolInputJSON, Text: fmt.Sprintf(`{"command":"sudo -v","step":%d}`, turn)},
 				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
 			}
 		}
@@ -117,7 +122,7 @@ func TestWorkerReviewContextAcrossToolCalls(t *testing.T) {
 	if err != nil || len(constraints) != 1 {
 		t.Fatal("Agent task constraints were unexpectedly changed")
 	}
-	if string(first.Arguments) != `{"step":1}` || string(second.Arguments) != `{"step":2}` {
+	if string(first.Arguments) != `{"command":"sudo -v","step":1}` || string(second.Arguments) != `{"command":"sudo -v","step":2}` {
 		t.Fatal("review lost current parameters")
 	}
 

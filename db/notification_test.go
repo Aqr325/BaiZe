@@ -838,6 +838,14 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 	if ok, err := d.StartFindingRetest(ctx, rt.ID); err != nil || !ok {
 		t.Fatalf("启动复测失败: ok=%v err=%v", ok, err)
 	}
+	// 证据门槛（代码优先于模型输出）：模型声称 fixed 时服务端要求本次会话
+	// 存在真实的验证工具执行记录（tool_result + is_error=false + 非元工具），
+	// 否则降级 inconclusive。测试要模拟一次实际验证动作才能过门槛。
+	if _, err := d.Exec(`INSERT INTO conversation_activities(conversation_id, worker, kind, tool, is_error, summary, detail)
+		VALUES ($1, 'retester', 'tool_result', 'Bash', false, '验证 SQL 注入可复现', 'curl -s http://127.0.0.1:8080/?id=1%27')`,
+		*rt.ConversationID); err != nil {
+		t.Fatalf("插入验证执行记录失败: %v", err)
+	}
 	if err := d.RecordFindingRetestResult(ctx, *rt.ConversationID, "fixed", "已修复", "证据"); err != nil {
 		t.Fatal(err)
 	}

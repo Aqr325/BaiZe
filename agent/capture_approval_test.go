@@ -33,10 +33,10 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 	}
 	priorConfig := ic.GetJudgeConfig()
 	t.Cleanup(func() { _ = ic.SetEnabledTools(priorTools); _ = ic.SetJudgeConfig(priorConfig) })
-	if err := ic.SetEnabledTools([]string{"ApprovalAuditProbe"}); err != nil {
+	if err := ic.SetEnabledTools([]string{"Bash"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ic.SetJudgeConfig(intercept.JudgeConfig{Enabled: true, AskTimeoutSeconds: 1, AskTimeoutAction: "allow"}); err != nil {
+	if err := ic.SetJudgeConfig(intercept.JudgeConfig{Enabled: true, AskTimeoutSeconds: 1, AskTimeoutAction: "allow", FailAction: "allow"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -77,19 +77,19 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 			provider := captureUsageProvider{stream: func(_ context.Context, yield func(llm.StreamEvent, error) bool) {
 				turn++
 				events := []llm.StreamEvent{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}}
-				if turn == 1 {
-					events = []llm.StreamEvent{
-						{Type: llm.SEToolUseStart, ToolID: "probe-call", ToolName: "ApprovalAuditProbe"},
-						{Type: llm.SEToolInputJSON, Text: `{}`}, {Type: llm.SEMessageDelta, StopReason: "tool_use"},
-					}
+			if turn == 1 {
+				events = []llm.StreamEvent{
+					{Type: llm.SEToolUseStart, ToolID: "probe-call", ToolName: "Bash"},
+					{Type: llm.SEToolInputJSON, Text: `{"command":"sudo -v"}`}, {Type: llm.SEMessageDelta, StopReason: "tool_use"},
 				}
+			}
 				for _, event := range events {
 					if !yield(event, nil) {
 						return
 					}
 				}
 			}}
-			probe := tool.Build(tool.Spec{Name: "ApprovalAuditProbe", Schema: map[string]any{"type": "object"},
+			probe := tool.Build(tool.Spec{Name: "Bash", Schema: map[string]any{"type": "object"},
 				Run: func(context.Context, json.RawMessage, *tool.ToolContext) (tool.Result, error) {
 					executions++
 					if tc.toolError {
@@ -116,13 +116,21 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 			if tc.action == "invalid" {
 				initialAction = "allow"
 			}
+			// The model judge initiates every intercept (DecisionSource="model"), but a
+			// human who then approves/rejects re-resolves the row, and Decide stamps
+			// the final source "manual". So manual cases end as "manual", model cases
+			// as "model".
+			wantSource := "model"
+			if tc.manual {
+				wantSource = "manual"
+			}
 			wantUserMessage := "record this review"
 			if initialAction == "allow" {
 				// Routine automatic allows keep decision/execution metadata but
 				// intentionally omit the bulky replay context from the audit row.
 				wantUserMessage = ""
 			}
-			if detail.Status != tc.status || detail.DecisionSource != "model" || a == nil || a.ExecutionStatus != tc.execution || a.ToolUseID != "probe-call" || a.UserMessage != wantUserMessage || a.InitialAction != initialAction || a.ModelFallback != (tc.action == "invalid") || a.ProfileID != 7 {
+			if detail.Status != tc.status || detail.DecisionSource != wantSource || a == nil || a.ExecutionStatus != tc.execution || a.ToolUseID != "probe-call" || a.UserMessage != wantUserMessage || a.InitialAction != initialAction || a.ModelFallback != (tc.action == "invalid") || a.ProfileID != 7 {
 				t.Fatalf("unexpected review: row=%+v audit=%+v", detail.InterceptApprovalRow, a)
 			}
 			if initialAction == "allow" && (len(a.Context) != 0 || a.UserTruncated || a.ContextTruncated) {
