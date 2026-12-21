@@ -16,7 +16,15 @@ func TestDockerfileBaseImagesArePinnedByDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files = append(files, filepath.Join("..", "egress-guard", "Dockerfile"))
+	// egress-guard/ 是 gitignored 的部署/运行时目录（含 logs/lists/report 等产物），
+	// CI checkout 不含 egress-guard/Dockerfile；缺失时跳过该项而非失败，否则全量
+	// go test 在 CI 上恒定红。根级 Dockerfile*（git 跟踪）仍在下方逐一校验。
+	egressDockerfile := filepath.Join("..", "egress-guard", "Dockerfile")
+	if _, err := os.Stat(egressDockerfile); err == nil {
+		files = append(files, egressDockerfile)
+	} else {
+		t.Logf("skip egress-guard/Dockerfile（gitignored 部署目录，CI 无此文件）: %v", err)
+	}
 	for _, want := range []string{"Dockerfile", "Dockerfile.runner", "Dockerfile.worker", "Dockerfile.egress-proxy"} {
 		found := false
 		for _, f := range files {

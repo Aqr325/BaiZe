@@ -57,6 +57,11 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      - name: Generate ArtexPot honeypot fixtures
+        # artexpot_realtest_test.go 依赖 tools/artexpot-luregen/gen_lures.py 生成的
+        # 诱饵夹具（agent/testdata/artexpot/），CI checkout 不含生成产物。
+        # 脚本纯标准库（json/os/struct/sys），默认输出到 agent/testdata/artexpot。
+        run: python3 tools/artexpot-luregen/gen_lures.py
       - name: Go test (full suite, race detector)
         # -count=1 禁用测试结果缓存，确保每次 PR 都真实执行。
         # 依赖 PG 的用例通过 ARTEX_PG_DSN 连上面的 service；重 DB 包的
@@ -82,8 +87,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install SkillSpector (pin to baseline scanner_version)
-        run: pip install "skillspector==2.12.0"
+      - name: Install SkillSpector (from repo source, matches baseline scanner_version)
+        # 注意：skillspector==2.12.0 在 PyPI 不存在（PyPI 仅有 2.13.7/2.13.8/2.14.0），
+        # 钉版本安装必然失败。工具源码在 tools/skillspector（pyproject version=2.12.0），
+        # 从仓库源码安装可保证扫描器版本与各 .skillspector-baseline.yaml 的
+        # scanner_version: "2.12.0" 完全对齐，且不依赖 PyPI 上架时间。
+        run: pip install --prefer-binary "./tools/skillspector"
       - name: Scan scannable skills (baseline-gated)
         run: |
           set -euo pipefail

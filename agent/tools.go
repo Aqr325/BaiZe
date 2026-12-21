@@ -1392,6 +1392,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			*db.RecordedFinding
 			EvidenceStatus string `json:"evidence_status"`
 			EvidenceNote   string `json:"evidence_note,omitempty"`
+			GuardNote      string `json:"guard_note,omitempty"`
 		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
@@ -1400,11 +1401,15 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				result.EvidenceNote = "漏洞已保存。Agent 自动绑定流量已关闭，可在页面人工关联流量。"
 			}
 		}
+		// 准入守卫提示（投机措辞降级 / 三阶段链路分析）作为 JSON 字段返回，不
+		// 进响应文本前缀——保持「第一行 finding recorded: <id>，第二行 JSON」的
+		// 既有契约（promptcatalog.go 已文档化），否则依赖该契约的重试器/测试会被
+		// 前缀打破（如 SplitN(..,2)[1] 解到 "finding recorded:..." 而非 JSON）。
+		if guardNote != "" {
+			result.GuardNote = guardNote
+		}
 		raw, _ := json.Marshal(result)
 		resp := fmt.Sprintf("finding recorded: %d\n%s", recorded.NodeID, raw)
-		if guardNote != "" {
-			resp = guardNote + "\n" + resp
-		}
 		return actool.Text(resp), nil
 	})
 }
