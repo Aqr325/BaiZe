@@ -41,14 +41,18 @@ func (s *Server) seedCredentialProcessor() {
 	}
 	_ = s.m.pg.SetBool(flag, true)
 }
-func (s *Server) runCredentialProcessor() {
+
+// runCredentialProcessor 只由 New 派生一次，ctx 由 New 同步传入。不在函数内读
+// s.ctx 字段：测试用 New(已取消 ctx) 起服、随后改写 s.ctx 给后续请求用，若 goroutine
+// 自己读字段，读到的是改写后的活 ctx（不会退出），还会与那次改写并发（DATA RACE）。
+func (s *Server) runCredentialProcessor(ctx context.Context) {
 	// Events wake the worker immediately. The slow ticker is only a recovery
 	// scan for rows created before a notification or after a process restart.
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-s.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		case <-s.credentialWake:

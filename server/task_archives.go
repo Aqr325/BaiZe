@@ -57,6 +57,10 @@ func (s *Server) startTaskArchiveWorker() {
 		log.Printf("[task-archive] worker disabled because startup recovery is incomplete")
 		return
 	}
+	// 在派生 goroutine 之前同步捕获 s.ctx：测试会用 New(已取消 ctx) 起服、随后改写
+	// s.ctx 给后续请求用，若 goroutine 自己读字段，会读到改写后的活 ctx（不会退出），
+	// 还会与那次改写并发（DATA RACE）。同 runCredentialProcessor 的修法。
+	ctx := s.ctx
 	s.archiveWG.Add(1)
 	go func() {
 		defer s.archiveWG.Done()
@@ -69,7 +73,7 @@ func (s *Server) startTaskArchiveWorker() {
 				log.Printf("[task-archive] worker: %v", jobErr)
 			}
 			select {
-			case <-s.ctx.Done():
+			case <-ctx.Done():
 				return
 			case <-s.archiveWake:
 			case <-ticker.C:

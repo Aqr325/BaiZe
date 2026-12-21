@@ -748,6 +748,9 @@ func (s *Server) cancelSideRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sideEvents(w http.ResponseWriter, r *http.Request) {
+	// 捕获进入请求时的 ctx，不在流式循环里反复读 s.ctx 字段：测试改写 s.ctx
+	// 与循环读并发 → DATA RACE（同 runCredentialProcessor 的修法）。
+	ctx := s.ctx
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "streaming unavailable")
@@ -797,7 +800,7 @@ func (s *Server) sideEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-s.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-tick.C:
 		case <-heartbeat.C:

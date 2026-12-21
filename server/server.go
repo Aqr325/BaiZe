@@ -398,8 +398,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// turn loop only for rooms with an open (non-stopped, non-settled) thread.
 	s.resumeGroupDiscussions()
 	s.ensureProxySupervisor()
+	// 同步捕获：若把 s.ctx 放在 go 语句内的闭包里读，会迟到——测试用 New(已取消 ctx)
+	// 起服后改写 s.ctx，迟到的读会拿到活 ctx（不会退出）并与改写并发（DATA RACE）。
+	proxyCtx := s.ctx
 	s.proxyPoolWG.Add(1)
-	go func() { defer s.proxyPoolWG.Done(); s.runProxyPoolSupervisor(s.ctx) }()
+	go func() { defer s.proxyPoolWG.Done(); s.runProxyPoolSupervisor(proxyCtx) }()
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	if m.pg != nil {
@@ -410,7 +413,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			}
 		}
 		s.seedCredentialProcessor()
-		go s.runCredentialProcessor()
+		go s.runCredentialProcessor(s.ctx) // 同步传参：s.ctx 在 New 执行期求值，先于测试改写
 	}
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	s.wireEgressAllowlist()   // P2-1 运营方出网白名单:注入 webfetch 校验器
