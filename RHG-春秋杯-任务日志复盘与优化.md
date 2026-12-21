@@ -92,7 +92,7 @@
 | `go test ./...` | ✅ 全绿（41 包）——见下方 sandbox 说明 |
 
 - 编译过程中发现并修复一处真实类型不匹配：`types.go:105` 的 `strconv.Itoa(d.Port)` 传了 `flexInt`（Itoa 需 int），已改为 `strconv.Itoa(int(d.Port))`。这正是无工具链时人工核对漏掉的点——**有工具链验证的价值就在这里**。
-- 便携版 Go 保留在 `_gotoolchain/`，下次编译直接用 `export GOROOT=.../_gotoolchain/go; export PATH=$GOROOT/bin:$PATH`。
+- 便携版 Go 工具链验证完已清理（临时目录 `_gotoolchain/` 不再保留）。下次要重编译，重新拉 `https://golang.google.cn/dl/go1.27.4.windows-amd64.zip`（79MB）解压即可，`export GOROOT=<解压目录>/go; export PATH=$GOROOT/bin:$PATH`。
 
 **sandbox 包 unix socket 失败的解决（一度误判为 Windows 不支持）**：
 - 真因是 **Windows AF_UNIX 的 `sun_path` 上限 108 字节**。默认 `os.TempDir()` 下测试名 `TestExecFailsClosedAndRemovesWorker...` 拼出的 sock 路径正好 108 → `bind: invalid argument`；短路径（22 字节）实测 OK。Windows 从 Win10 / Go 1.17 起本就支持 AF_UNIX，不存在"不支持"。
