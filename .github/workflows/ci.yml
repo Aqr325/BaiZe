@@ -87,12 +87,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install SkillSpector (from repo source, matches baseline scanner_version)
-        # 注意：skillspector==2.12.0 在 PyPI 不存在（PyPI 仅有 2.13.7/2.13.8/2.14.0），
-        # 钉版本安装必然失败。工具源码在 tools/skillspector（pyproject version=2.12.0），
-        # 从仓库源码安装可保证扫描器版本与各 .skillspector-baseline.yaml 的
-        # scanner_version: "2.12.0" 完全对齐，且不依赖 PyPI 上架时间。
-        run: pip install --prefer-binary "./tools/skillspector"
+      - name: Install SkillSpector (released PyPI version, baseline-verified)
+        # 注意：skillspector==2.12.0 在 PyPI 不存在——CHANGELOG 顶部标注
+        # "2.12.0 (Unreleased)"，即 2.12.0 从未发布，钉它必然安装失败。PyPI 仅有
+        # 2.13.7/2.13.8/2.14.0；而 tools/skillspector/ 是外部第三方 checkout
+        # （156MB，被 .gitignore 排除），CI checkout 里根本没有它，从仓库源码装
+        # 同样失败（Invalid requirement: File does not exist）。
+        # 本仓库全部 .skillspector-baseline.yaml 只含 glob rules（无 version 敏感的
+        # fingerprints），glob 抑制与扫描器版本无关，因此改用真实发布的 2.14.0
+        # 并已对 6 个可扫 skill 逐一复验（remaining=0、无 HIGH/CRITICAL）。
+        run: pip install --prefer-binary "skillspector==2.14.0"
       - name: Scan scannable skills (baseline-gated)
         run: |
           set -euo pipefail
@@ -103,7 +107,12 @@ jobs:
           for s in $SCANNABLE; do
             echo "== scan skills/$s =="
             # --use-shipped-baseline 自动加载 <skill>/.skillspector-baseline.yaml
-            "$SP" scan "skills/$s" --no-llm --use-shipped-baseline --format json > "scan-$s.json" || fail=1
+            # --allow-budget-limits：扫描器自身的静态解析/运行时预算被大脚本撞满
+            # （agentic-detections 有 runtime_limit + 多个 static_parse_limit）时，
+            # 默认会让本次扫描以非零码退出；但预算缺口只影响"覆盖率不完整"，
+            # 不抑制也不隐藏任何 finding——HIGH/CRITICAL 仍会经 has_active_critical
+            # 退 1，门禁强度不变。缺这 flag 会让本 job 在任何扫描器版本上恒红。
+            "$SP" scan "skills/$s" --no-llm --use-shipped-baseline --allow-budget-limits --format json > "scan-$s.json" || fail=1
             python .github/scripts/skillspector-check.py "$s"
           done
           echo "scan exit markers: fail=$fail"

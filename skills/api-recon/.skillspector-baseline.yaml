@@ -13,7 +13,7 @@
 # match anything.
 
 version: 2
-scanner_version: "2.12.0"
+scanner_version: "2.14.0"
 
 rules:
   # api-recon reads target authentication material to run legal recon
