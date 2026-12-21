@@ -89,10 +89,19 @@
 | `go test ./cmd/arena/` | ✅ 全绿 |
 | `go build ./...` | ✅ 零错误 |
 | `go build -o arena-verify.exe ./cmd/arena/` | ✅ 11MB 二进制产出 |
-| `go test ./...` | ⚠️ 仅 `sandbox` 包失败，根因是 Windows 不支持 `net.Listen("unix",...)`（`bind: invalid argument`），与本次改动无关；其余 15 包全绿 |
+| `go test ./...` | ✅ 全绿（41 包）——见下方 sandbox 说明 |
 
 - 编译过程中发现并修复一处真实类型不匹配：`types.go:105` 的 `strconv.Itoa(d.Port)` 传了 `flexInt`（Itoa 需 int），已改为 `strconv.Itoa(int(d.Port))`。这正是无工具链时人工核对漏掉的点——**有工具链验证的价值就在这里**。
 - 便携版 Go 保留在 `_gotoolchain/`，下次编译直接用 `export GOROOT=.../_gotoolchain/go; export PATH=$GOROOT/bin:$PATH`。
+
+**sandbox 包 unix socket 失败的解决（一度误判为 Windows 不支持）**：
+- 真因是 **Windows AF_UNIX 的 `sun_path` 上限 108 字节**。默认 `os.TempDir()` 下测试名 `TestExecFailsClosedAndRemovesWorker...` 拼出的 sock 路径正好 108 → `bind: invalid argument`；短路径（22 字节）实测 OK。Windows 从 Win10 / Go 1.17 起本就支持 AF_UNIX，不存在"不支持"。
+- 解法：给测试指定短临时目录即可，无需改代码、无需换 Linux：
+  ```bash
+  mkdir -p /d/t
+  TMPDIR='D:\t' TEMP='D:\t' TMP='D:\t' go test ./...
+  ```
+- 验证：`sandbox` 单独跑 ✅，全量 `go test ./...` 41 包全绿、零失败。
 
 ---
 
