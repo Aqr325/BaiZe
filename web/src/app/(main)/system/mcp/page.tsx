@@ -29,7 +29,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { Agent, MCPServer, MCPProvisionDetect, MCPTemplate, MCPTool } from "@/lib/types";
+import type { Agent, MCPProvisionDetect, MCPServer, MCPTemplate, MCPTool } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -80,19 +80,25 @@ export default function MCPPage() {
     api
       .agents()
       .then(setAgents)
-      .catch(() => {});
+      .catch(() => {
+        // 加载失败时保持空列表，不影响其余配置加载
+      });
     api
       .mcpServers()
       .then((ss) => {
         setServers(ss);
-        ss.forEach((s) =>
+        ss.forEach((s) => {
           api
             .resourceVisibility("mcp", s.id)
             .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
-            .catch(() => {}),
-        );
+            .catch(() => {
+              // 单台服务器的可见性读取失败不影响其余
+            });
+        });
       })
-      .catch(() => {});
+      .catch(() => {
+        // 服务器列表加载失败时保持空列表
+      });
   }, []);
   React.useEffect(() => {
     load();
@@ -293,7 +299,7 @@ export default function MCPPage() {
       load();
       detectAll(); // 安装后状态会变，重新检测
     } catch (e) {
-      toast.error(`${t.name} 处理失败：` + (e as Error).message);
+      toast.error(`${t.name} 处理失败：${(e as Error).message}`);
     } finally {
       setApplying((a) => ({ ...a, [t.key]: false }));
     }
@@ -421,10 +427,14 @@ export default function MCPPage() {
               value={form.url}
               onChange={(e) => setF({ url: e.target.value })}
             />
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.insecure} onCheckedChange={(v) => setF({ insecure: v === true })} />
+            <div className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={form.insecure}
+                onCheckedChange={(v) => setF({ insecure: v === true })}
+                aria-label={ui("screen.5938afb19912b5")}
+              />
               {ui("screen.5938afb19912b5")}
-            </label>
+            </div>
           </div>
         )}
         <div className="grid gap-2">
@@ -483,25 +493,28 @@ export default function MCPPage() {
     if (!d) {
       status = (
         <span className="text-muted-foreground flex items-center gap-1 text-xs">
-          <Loader2Icon className="size-3.5 animate-spin" /> 检测安装状态…
+          <Loader2Icon className="size-3.5 animate-spin" /> {ui("screen.3e23245c7d54938a")}
         </span>
       );
     } else if (d.mode === "remote") {
-      status = <span className="text-muted-foreground text-xs">远程服务，无需本地安装</span>;
+      status = <span className="text-muted-foreground text-xs">{ui("screen.244bc740b3f2774f")}</span>;
     } else if (!d.runtime_ok) {
       status = (
-        <span className="text-amber-600 text-xs dark:text-amber-400">⚠ {d.message ?? "缺少 Node 运行时"}</span>
+        <span className="text-amber-600 text-xs dark:text-amber-400">
+          ⚠ {d.message ?? ui("screen.2a5779b01c9ba4b6")}
+        </span>
       );
     } else if (d.installed) {
       status = (
         <span className="text-emerald-600 flex items-center gap-1 text-xs dark:text-emerald-400">
-          <CheckIcon className="size-3.5" /> 已安装{d.package ? `（${d.package}）` : ""}
+          <CheckIcon className="size-3.5" />{" "}
+          {ui("screen.6fef9e72d4f3c1fd", { v0: d.package ? `（${d.package}）` : "" })}
         </span>
       );
     } else {
       status = (
         <span className="text-amber-600 flex items-center gap-1 text-xs dark:text-amber-400">
-          <XIcon className="size-3.5" /> 未安装
+          <XIcon className="size-3.5" /> {ui("screen.156219e305f6cebc")}
         </span>
       );
     }
@@ -509,9 +522,9 @@ export default function MCPPage() {
     let label = "";
     let unsupported = false;
     if (d) {
-      if (d.mode === "remote") label = "建立联系";
-      else if (d.runtime_ok && d.installed) label = "一键启动并建立联系";
-      else if (d.runtime_ok && !d.installed && d.installable) label = "一键安装并建立联系";
+      if (d.mode === "remote") label = ui("screen.379b8330d7e43a54");
+      else if (d.runtime_ok && d.installed) label = ui("screen.6ebf3877cf5c66d2");
+      else if (d.runtime_ok && !d.installed && d.installable) label = ui("screen.07c57bf6ac60f839");
       else if (d.runtime_ok && !d.installed && !d.installable) unsupported = true;
     }
 
@@ -523,7 +536,7 @@ export default function MCPPage() {
             {busy ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />} {label}
           </Button>
         ) : unsupported ? (
-          <span className="text-muted-foreground ml-auto text-xs">该包不支持一键安装，请用「使用模板」手动添加</span>
+          <span className="text-muted-foreground ml-auto text-xs">{ui("screen.7beeb894325c699b")}</span>
         ) : null}
       </div>
     );
@@ -567,7 +580,11 @@ export default function MCPPage() {
                 <Badge variant="outline" className="uppercase">
                   {s.transport}
                 </Badge>
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <fieldset
+                  className="border-0 m-0 ml-auto flex items-center gap-2 p-0"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
                   <Switch
                     checked={s.enabled}
                     onCheckedChange={() => toggleEnabled(s)}
@@ -581,7 +598,7 @@ export default function MCPPage() {
                   >
                     <Trash2Icon className="text-destructive" />
                   </Button>
-                </div>
+                </fieldset>
               </div>
             </CardHeader>
             <CardContent className="grid gap-3">
@@ -590,20 +607,25 @@ export default function MCPPage() {
                   ? ui("screen.0092721f98c2ec", { v0: s.tools.length })
                   : ui("screen.46c990b44f62f8")}
               </p>
-              <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
+              <fieldset
+                className="m-0 grid gap-2 border-0 p-0"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
                 <span className="text-muted-foreground text-xs">{ui("screen.6d6c9bd4c4498a")}</span>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {agents.map((a) => (
-                    <label key={a.key} className="flex items-center gap-2 text-sm">
+                    <div key={a.key} className="flex items-center gap-2 text-sm">
                       <Checkbox
                         checked={(visibility[s.id] ?? []).includes(a.id)}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
+                        aria-label={a.name}
                       />
                       {a.name}
-                    </label>
+                    </div>
                   ))}
                 </div>
-              </div>
+              </fieldset>
             </CardContent>
           </Card>
         ))}

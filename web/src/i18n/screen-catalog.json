@@ -3283,5 +3283,14 @@
   "vulnintel.notConfigured": ["未配置", "Not configured"],
   "vulnintel.ghPlaceholder": ["留空=匿名（PoC 聚合会限速）", "Blank = anonymous (PoC aggregation is rate-limited)"],
   "vulnintel.saving": ["保存中…", "Saving…"],
-  "vulnintel.saveConfig": ["保存配置", "Save config"]
+  "vulnintel.saveConfig": ["保存配置", "Save config"],
+  "screen.3e23245c7d54938a": ["检测安装状态…", "Checking install status…"],
+  "screen.244bc740b3f2774f": ["远程服务，无需本地安装", "Remote service — no local install needed"],
+  "screen.2a5779b01c9ba4b6": ["缺少 Node 运行时", "Node runtime missing"],
+  "screen.6fef9e72d4f3c1fd": ["已安装{{v0}}", "Installed{{v0}}"],
+  "screen.156219e305f6cebc": ["未安装", "Not installed"],
+  "screen.379b8330d7e43a54": ["建立联系", "Connect"],
+  "screen.6ebf3877cf5c66d2": ["一键启动并建立联系", "Start and connect"],
+  "screen.07c57bf6ac60f839": ["一键安装并建立联系", "Install and connect"],
+  "screen.7beeb894325c699b": ["该包不支持一键安装，请用「使用模板」手动添加", "One-click install unavailable for this package; add it manually via \"Use template\""]
 }

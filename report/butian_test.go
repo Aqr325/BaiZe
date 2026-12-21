@@ -34,18 +34,18 @@ func TestButianFullyResolved(t *testing.T) {
 		}},
 	})
 	for _, want := range []string{
-		"示例科技",                 // 厂商
-		"example.com",             // 域名/IP
+		"示例科技",                      // 厂商
+		"example.com",               // 域名/IP
 		"https://example.com/login", // URL
-		"示例科技存在SQL 注入漏洞",      // 标题
-		"高危",                     // 等级（high→高危）
-		"登录参数存在注入",            // 摘要
-		"POST /login (id)",        // 触发点
-		"id -> query -> error",    // 数据流
-		"无需认证",                  // 复现条件
-		"可拖库",                    // 影响
-		"id=1' AND 1=1 --",        // PoC
-		"提交前自查清单",              // checklist
+		"示例科技存在SQL 注入漏洞",            // 标题
+		"高危",                        // 等级（high→高危）
+		"登录参数存在注入",                  // 摘要
+		"POST /login (id)",          // 触发点
+		"id -> query -> error",      // 数据流
+		"无需认证",                      // 复现条件
+		"可拖库",                       // 影响
+		"id=1' AND 1=1 --",          // PoC
+		"提交前自查清单",                   // checklist
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
