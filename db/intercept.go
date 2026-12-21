@@ -78,6 +78,13 @@ func (d *DB) ListInterceptRules() ([]InterceptRule, error) {
 
 // CreateInterceptRule inserts a new rule.
 func (d *DB) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string, stopWorker bool, mode string) (InterceptRule, error) {
+	// mode 是执行模式（enforce=强制拦截 / log_only=仅记录），db/schema.sql 的 CHECK
+	// 严格（mode IN ('enforce','log_only')）。空值默认 enforce——与 server 层的
+	// effectiveMode 一致，避免直接调 DB 层的调用者（内部路径 / 测试）漏传 mode
+	// 时撞检查约束 (SQLSTATE 23514)。
+	if mode == "" {
+		mode = "enforce"
+	}
 	row := d.QueryRow(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action, stop_worker, mode)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
@@ -88,6 +95,10 @@ RETURNING `+interceptRuleCols,
 
 // UpdateInterceptRule replaces all editable fields of an existing rule.
 func (d *DB) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string, stopWorker bool, mode string) (InterceptRule, error) {
+	// mode 空值默认 enforce（同 CreateInterceptRule，见 db/schema.sql 的 CHECK）。
+	if mode == "" {
+		mode = "enforce"
+	}
 	row := d.QueryRow(`
 UPDATE intercept_rules
    SET name=$2, enabled=$3, priority=$4, match_target=$5,
