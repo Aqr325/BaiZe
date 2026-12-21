@@ -102,19 +102,24 @@ func TestPlaybookSeedFlagSemantics(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	// 用与 schema.sql 同款结构插入一条探针模板，然后写 flag。
+	// 注意：不用 `DO $$ ... END $$` 包裹——PostgreSQL 的 DO 语句不接受绑定
+	// 参数，带 $1/$2/$3 的 DO 块会报 mismatched param and argument count。
+	// schema.sql 的产品版 seed 因此是硬编码；这里改用可参数化的普通 SQL
+	// 复现同一「flag 存在即整批跳过」语义。
 	apply := func() {
 		t.Helper()
-		if _, err := d.Exec(`
-            DO $probe$
-            BEGIN
-                IF NOT EXISTS (SELECT 1 FROM settings WHERE key = $1) THEN
-                    INSERT INTO task_templates(name, nkey, description, goal, worker_count, intercept_rules)
-                    VALUES ($2, $3, 'probe', 'probe', 0, '[]'::jsonb)
-                    ON CONFLICT (nkey) DO NOTHING;
-                    INSERT INTO settings(key, value) VALUES ($1, 'done') ON CONFLICT (key) DO NOTHING;
-                END IF;
-            END
-            $probe$;`, playbookSeedFlag, probeName, probeNKey); err != nil {
+		var flagDone bool
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM settings WHERE key=$1)`, playbookSeedFlag).Scan(&flagDone); err != nil {
+			t.Fatal(err)
+		}
+		if flagDone {
+			return
+		}
+		if _, err := d.Exec(`INSERT INTO task_templates(name, nkey, description, goal, worker_count, intercept_rules)
+			VALUES ($1, $2, 'probe', 'probe', 0, '[]'::jsonb) ON CONFLICT (nkey) DO NOTHING`, probeName, probeNKey); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`INSERT INTO settings(key, value) VALUES ($1, 'done') ON CONFLICT (key) DO NOTHING`, playbookSeedFlag); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,7 +155,12 @@ func TestPlaybookSeedFlagSemantics(t *testing.T) {
 	// 4) 用户改名后重跑：原名不复活（即 flag 挡住整批，不产生第二条）。
 	renamed := probeName + " renamed"
 	renamedNKey := strings.ToLower(strings.Join(strings.Fields(renamed), " "))
-	apply() // 先恢复一条供改名
+	// 手动恢复一条供改名：apply() 受 seed flag 门控（flag=done 后不再插入），
+	// 此处必须先有一条模板，才能测「改名后重跑不复活、不产生第二条」。
+	if _, err := d.Exec(`INSERT INTO task_templates(name, nkey, description, goal, worker_count, intercept_rules)
+		VALUES ($1,$2,'probe','probe',0,'[]'::jsonb)`, probeName, probeNKey); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.Exec(`UPDATE task_templates SET name=$1, nkey=$2 WHERE nkey=$3`,
 		renamed, renamedNKey, probeNKey); err != nil {
 		t.Fatal(err)
@@ -201,20 +211,25 @@ func TestPlaybookSeedLegacyUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 执行与 schema.sql 同款的两层门控：有 flag → 跳过；无 flag 但已有 Playbook → 只补 flag。
-	if _, err := d.Exec(`
-        DO $legacy$
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM settings WHERE key = $1) THEN
-                IF NOT EXISTS (SELECT 1 FROM task_templates WHERE name LIKE 'Playbook：%') THEN
-                    INSERT INTO task_templates(name,nkey,description,goal,worker_count,intercept_rules)
-                    VALUES ($2,$3,'new','new',0,'[]'::jsonb) ON CONFLICT (nkey) DO NOTHING;
-                END IF;
-                INSERT INTO settings(key,value) VALUES ($1,'done') ON CONFLICT (key) DO NOTHING;
-            END IF;
-        END
-        $legacy$;`, playbookSeedFlag, newName, newNKey); err != nil {
+	// 执行与 schema.sql 同款的两层门控：有 flag → 跳过；无 flag 但已有 Playbook
+	// → 只补 flag。同样不用 DO 块（DO 不接受绑定参数）。
+	var flagDone, hasPlaybook bool
+	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM settings WHERE key=$1)`, playbookSeedFlag).Scan(&flagDone); err != nil {
 		t.Fatal(err)
+	}
+	if !flagDone {
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM task_templates WHERE name LIKE 'Playbook：%')`).Scan(&hasPlaybook); err != nil {
+			t.Fatal(err)
+		}
+		if !hasPlaybook {
+			if _, err := d.Exec(`INSERT INTO task_templates(name,nkey,description,goal,worker_count,intercept_rules)
+				VALUES ($1,$2,'new','new',0,'[]'::jsonb) ON CONFLICT (nkey) DO NOTHING`, newName, newNKey); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := d.Exec(`INSERT INTO settings(key,value) VALUES ($1,'done') ON CONFLICT (key) DO NOTHING`, playbookSeedFlag); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	var legacyCount, newCount int
