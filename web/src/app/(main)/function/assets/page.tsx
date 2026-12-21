@@ -264,7 +264,6 @@ function AssetsContent() {
   }, [loadMeta]);
 
   // Reset query + page + selection when switching tabs
-  // biome-ignore lint/correctness/useExhaustiveDependencies: tab changes intentionally reset tab-local controls.
   React.useEffect(() => {
     setQuery(assetTarget?.type === tab ? `id==${assetTarget.id}` : "");
     setDslError("");

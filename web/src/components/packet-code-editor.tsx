@@ -82,6 +82,7 @@ export function PacketCodeEditor({
   const onChangeRef = React.useRef(onChange);
   onChangeRef.current = onChange;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: value is kept in a ref and synced manually; editor must not recreate on each keystroke.
   React.useEffect(() => {
     if (!host.current) return;
     const state = EditorState.create({

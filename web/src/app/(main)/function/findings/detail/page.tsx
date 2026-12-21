@@ -302,8 +302,7 @@ function FindingDetailInner() {
                             ) : null}
                           </dl>
                         ) : (
-                          <p className="text-sm text-muted-foreground">
-                            {ui("finding.noEvidence")}</p>
+                          <p className="text-sm text-muted-foreground">{ui("finding.noEvidence")}</p>
                         )}
                       </CardContent>
                     </Card>

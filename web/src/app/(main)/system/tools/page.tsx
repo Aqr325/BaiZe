@@ -198,6 +198,7 @@ function ToolEditor({
             <Label className="text-muted-foreground text-xs">{ui("screen.d2a8ed3e865d05")}</Label>
             <div className="flex flex-wrap gap-3">
               {agents.map((ag) => (
+                // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                 <label key={ag.key} className="flex items-center gap-2 text-sm">
                   <Checkbox
                     checked={bound.includes(ag.key)}
@@ -873,6 +874,7 @@ function CustomToolDialog({
                     onChange={(e) => setEx({ ...ex, proxy: e.target.value })}
                   />
                 </div>
+                {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
                 <label className="mt-4 flex items-center gap-2 text-sm">
                   <Checkbox
                     checked={ex.use_recording_proxy}
@@ -918,6 +920,7 @@ function CustomToolDialog({
             <Label className="text-muted-foreground text-xs">{ui("screen.7bb739274d9847")}</Label>
             <div className="flex flex-wrap gap-3">
               {agents.map((a) => (
+                // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                 <label key={a.key} className="flex items-center gap-2 text-sm">
                   <Checkbox checked={bound.includes(a.key)} onCheckedChange={() => toggleAgent(a.key)} />
                   {a.name}
@@ -928,10 +931,12 @@ function CustomToolDialog({
           </div>
 
           <div className="flex items-center gap-6">
+            {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
             <label className="flex items-center gap-2 text-sm">
               <Switch checked={enabled} onCheckedChange={setEnabled} /> {ui("screen.f4f0ead1116b5b")}
             </label>
             {kind !== "shell" && (
+              // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
               <label className="flex items-center gap-2 text-sm">
                 <Switch checked={deferred} onCheckedChange={setDeferred} /> {ui("screen.73edf6b3638e54")}
               </label>

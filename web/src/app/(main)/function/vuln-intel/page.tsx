@@ -64,13 +64,7 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function statCard(
-  title: string,
-  value: number | undefined,
-  sub: string,
-  icon: React.ReactNode,
-  loading: boolean,
-) {
+function statCard(title: string, value: number | undefined, sub: string, icon: React.ReactNode, loading: boolean) {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -101,6 +95,7 @@ export default function VulnIntelPage() {
   const [source, setSource] = React.useState("");
   const [severity, setSeverity] = React.useState("");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the loader.
   const load = React.useCallback(() => {
     setLoading(true);
     Promise.all([
@@ -121,8 +116,7 @@ export default function VulnIntelPage() {
     load();
   }, [load]);
 
-  const setCfg = <K extends keyof VulnIntelConfig>(k: K, v: VulnIntelConfig[K]) =>
-    setConfig((c) => ({ ...c, [k]: v }));
+  const setCfg = <K extends keyof VulnIntelConfig>(k: K, v: VulnIntelConfig[K]) => setConfig((c) => ({ ...c, [k]: v }));
 
   const sync = async () => {
     setSyncing(true);
@@ -185,16 +179,41 @@ export default function VulnIntelPage() {
           </Button>
           <Button variant="outline" size="sm" disabled={loading} onClick={load}>
             <RefreshCw className={`mr-1 h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            {ui("vulnintel.refresh")}</Button>
+            {ui("vulnintel.refresh")}
+          </Button>
         </div>
       </div>
 
       {/* 统计卡片 */}
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {statCard(ui("vulnintel.cveRecords"), stats?.total, ui("vulnintel.cveBreakdown", { v0: stats?.nvd ?? 0, v1: stats?.ghsa ?? 0 }), <Database className="text-muted-foreground h-4 w-4" />, loading)}
-        {statCard(ui("vulnintel.kevActive"), stats?.kev, ui("vulnintel.kevNote"), <ShieldAlert className="text-muted-foreground h-4 w-4" />, loading)}
-        {statCard(ui("vulnintel.pocRepos"), stats?.poc, ui("vulnintel.pocNote"), <FileCode2 className="text-muted-foreground h-4 w-4" />, loading)}
-        {statCard(ui("vulnintel.epssScored"), stats?.epss_scored, ui("vulnintel.epssCoverage", { v0: ((stats?.epss_coverage ?? 0) * 100).toFixed(1), v1: stats?.total ?? 0 }), <Gauge className="text-muted-foreground h-4 w-4" />, loading)}
+        {statCard(
+          ui("vulnintel.cveRecords"),
+          stats?.total,
+          ui("vulnintel.cveBreakdown", { v0: stats?.nvd ?? 0, v1: stats?.ghsa ?? 0 }),
+          <Database className="text-muted-foreground h-4 w-4" />,
+          loading,
+        )}
+        {statCard(
+          ui("vulnintel.kevActive"),
+          stats?.kev,
+          ui("vulnintel.kevNote"),
+          <ShieldAlert className="text-muted-foreground h-4 w-4" />,
+          loading,
+        )}
+        {statCard(
+          ui("vulnintel.pocRepos"),
+          stats?.poc,
+          ui("vulnintel.pocNote"),
+          <FileCode2 className="text-muted-foreground h-4 w-4" />,
+          loading,
+        )}
+        {statCard(
+          ui("vulnintel.epssScored"),
+          stats?.epss_scored,
+          ui("vulnintel.epssCoverage", { v0: ((stats?.epss_coverage ?? 0) * 100).toFixed(1), v1: stats?.total ?? 0 }),
+          <Gauge className="text-muted-foreground h-4 w-4" />,
+          loading,
+        )}
       </div>
 
       {/* 同步配置 */}
@@ -207,14 +226,22 @@ export default function VulnIntelPage() {
           <div className="flex items-center justify-between rounded-md border p-3">
             <div>
               <div className="text-sm font-medium">{ui("vulnintel.enableSync")}</div>
-              <div className="text-muted-foreground text-xs">{ui("vulnintel.syncEveryPrefix")}{config.interval_mins} {ui("vulnintel.syncEverySuffix")}</div>
+              <div className="text-muted-foreground text-xs">
+                {ui("vulnintel.syncEveryPrefix")}
+                {config.interval_mins} {ui("vulnintel.syncEverySuffix")}
+              </div>
             </div>
             <Switch checked={config.sync_enabled} onCheckedChange={(v) => setCfg("sync_enabled", v)} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="interval">{ui("vulnintel.interval")}</Label>
-            <Input id="interval" type="number" min={5} value={config.interval_mins}
-              onChange={(e) => setCfg("interval_mins", Number(e.target.value) || 360)} />
+            <Input
+              id="interval"
+              type="number"
+              min={5}
+              value={config.interval_mins}
+              onChange={(e) => setCfg("interval_mins", Number(e.target.value) || 360)}
+            />
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
@@ -229,29 +256,54 @@ export default function VulnIntelPage() {
                 <ExternalLink className="size-3" />
               </a>
             </div>
-            <Input id="nvdkey" type="password" placeholder={ui("vulnintel.notConfigured")}
-              value={config.nvd_api_key} onChange={(e) => setCfg("nvd_api_key", e.target.value)} />
+            <Input
+              id="nvdkey"
+              type="password"
+              placeholder={ui("vulnintel.notConfigured")}
+              value={config.nvd_api_key}
+              onChange={(e) => setCfg("nvd_api_key", e.target.value)}
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ghtoken">{ui("vulnintel.ghToken")}</Label>
-            <Input id="ghtoken" type="password" placeholder={ui("vulnintel.ghPlaceholder")}
-              value={config.github_token} onChange={(e) => setCfg("github_token", e.target.value)} />
+            <Input
+              id="ghtoken"
+              type="password"
+              placeholder={ui("vulnintel.ghPlaceholder")}
+              value={config.github_token}
+              onChange={(e) => setCfg("github_token", e.target.value)}
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="proxy">{ui("vulnintel.proxy")}</Label>
-            <Input id="proxy" placeholder="http://proxy.example:3128"
-              value={config.proxy} onChange={(e) => setCfg("proxy", e.target.value)} />
+            <Input
+              id="proxy"
+              placeholder="http://proxy.example:3128"
+              value={config.proxy}
+              onChange={(e) => setCfg("proxy", e.target.value)}
+            />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="backfill">{ui("vulnintel.backfill")}</Label>
-              <Input id="backfill" type="number" min={1} max={90} value={config.backfill_days}
-                onChange={(e) => setCfg("backfill_days", Number(e.target.value) || 7)} />
+              <Input
+                id="backfill"
+                type="number"
+                min={1}
+                max={90}
+                value={config.backfill_days}
+                onChange={(e) => setCfg("backfill_days", Number(e.target.value) || 7)}
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="runlimit">{ui("vulnintel.runLimit")}</Label>
-              <Input id="runlimit" type="number" min={1} value={config.run_limit_mins}
-                onChange={(e) => setCfg("run_limit_mins", Number(e.target.value) || 30)} />
+              <Input
+                id="runlimit"
+                type="number"
+                min={1}
+                value={config.run_limit_mins}
+                onChange={(e) => setCfg("run_limit_mins", Number(e.target.value) || 30)}
+              />
             </div>
           </div>
           <div className="flex items-center justify-between rounded-md border p-3">
@@ -326,14 +378,17 @@ export default function VulnIntelPage() {
                 Array.from({ length: 6 }).map((_, i) => (
                   <TableRow key={i}>
                     {Array.from({ length: 7 }).map((_, j) => (
-                      <TableCell key={j}><Skeleton className="h-4 w-full" /></TableCell>
+                      <TableCell key={j}>
+                        <Skeleton className="h-4 w-full" />
+                      </TableCell>
                     ))}
                   </TableRow>
                 ))
               ) : items.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
-                    {ui("vulnintel.empty")}</TableCell>
+                    {ui("vulnintel.empty")}
+                  </TableCell>
                 </TableRow>
               ) : (
                 items.map((it) => {
@@ -348,11 +403,11 @@ export default function VulnIntelPage() {
                         <Badge className={sev.cls}>{ui(sev.labelKey)}</Badge>
                       </TableCell>
                       <TableCell className="tabular-nums">{it.cvss > 0 ? it.cvss.toFixed(1) : "-"}</TableCell>
-                      <TableCell className="tabular-nums">{it.epss_score > 0 ? `${(it.epss_score * 100).toFixed(1)}%` : "-"}</TableCell>
-                      <TableCell className="text-muted-foreground text-xs">{fmt(it.published)}</TableCell>
-                      <TableCell className="max-w-[300px] truncate text-xs">
-                        {it.title || it.description}
+                      <TableCell className="tabular-nums">
+                        {it.epss_score > 0 ? `${(it.epss_score * 100).toFixed(1)}%` : "-"}
                       </TableCell>
+                      <TableCell className="text-muted-foreground text-xs">{fmt(it.published)}</TableCell>
+                      <TableCell className="max-w-[300px] truncate text-xs">{it.title || it.description}</TableCell>
                     </TableRow>
                   );
                 })

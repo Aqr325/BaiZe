@@ -77,11 +77,11 @@ import type {
   LLMRetryOverride,
   LLMRetryPolicy,
   LLMTask,
+  MCPProvisionApply,
+  MCPProvisionDetect,
   MCPServer,
   MCPTemplate,
   MCPTool,
-  MCPProvisionApply,
-  MCPProvisionDetect,
   MissingSkill,
   ModelTokenStat,
   NotificationChannel,
@@ -132,13 +132,13 @@ import type {
   UpdateCheck,
   UpdateSettings,
   UsageStats,
-  WorkspaceFile,
-  WorkspaceListing,
   VulnIntel,
   VulnIntelConfig,
   VulnIntelStats,
   VulnIntelSyncResult,
   VulnIntelTestResult,
+  WorkspaceFile,
+  WorkspaceListing,
 } from "@/lib/types";
 
 /**
@@ -287,10 +287,7 @@ function withRequestSignal(
     if (external.aborted) controller.abort(external.reason);
     else external.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = setTimeout(
-    () => controller.abort(new Error("request timeout")),
-    timeoutMs ?? REQUEST_TIMEOUT_MS,
-  );
+  const timer = setTimeout(() => controller.abort(new Error("request timeout")), timeoutMs ?? REQUEST_TIMEOUT_MS);
   return {
     signal: controller.signal,
     cleanup: () => {

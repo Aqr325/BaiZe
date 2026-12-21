@@ -78,6 +78,7 @@ export function FindingAutoChat({
     }
   }, [agentKey, findingId, safeTitle, storageKey, liveUI]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: agentKey is read once on open; intentionally excluded to avoid re-init.
   React.useEffect(() => {
     if (!open || conversation || manualEmpty) return;
     if (initialConversationId && initialConversationId > 0) {

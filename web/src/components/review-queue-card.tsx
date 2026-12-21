@@ -100,8 +100,14 @@ export function ReviewQueueCard() {
       const handles = selfClaim.map(handleId);
       const allOn = handles.length > 0 && handles.every((id) => prev.has(id));
       const next = new Set(prev);
-      if (allOn) handles.forEach((id) => next.delete(id));
-      else handles.forEach((id) => next.add(id));
+      if (allOn)
+        handles.forEach((id) => {
+          next.delete(id);
+        });
+      else
+        handles.forEach((id) => {
+          next.add(id);
+        });
       return next;
     });
   };
@@ -192,13 +198,16 @@ export function ReviewQueueCard() {
       <CardHeader className="flex-row items-center justify-between">
         <CardTitle className="flex items-center gap-2 text-sm">
           <ShieldAlertIcon data-icon="inline-start" className="size-4" />
-          {ui("reviewqueue.title")}</CardTitle>
+          {ui("reviewqueue.title")}
+        </CardTitle>
         <div className="flex items-center gap-2">
           <Badge variant="outline" title="模型仅自述、无独立验证证据的发现，按「待验证线索」对待">
-            {ui("reviewqueue.selfClaim")}{selfTotal}
+            {ui("reviewqueue.selfClaim")}
+            {selfTotal}
           </Badge>
           <Badge variant="outline" title="已人工定性的误报，其高频点即 review 重点">
-            {ui("reviewqueue.falsePositive")}{fpTotal}
+            {ui("reviewqueue.falsePositive")}
+            {fpTotal}
           </Badge>
         </div>
       </CardHeader>
@@ -206,15 +215,15 @@ export function ReviewQueueCard() {
         {loading ? (
           <p className="text-sm text-muted-foreground">{ui("reviewqueue.loading")}</p>
         ) : selfClaim.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {ui("reviewqueue.empty")}</p>
+          <p className="text-sm text-muted-foreground">{ui("reviewqueue.empty")}</p>
         ) : (
           <div className="space-y-2">
             {headline && (
               <div className="rounded-md border border-amber-300/60 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-500/40 dark:bg-amber-950/30">
                 <span className="flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300">
                   <FlameIcon data-icon="inline-start" className="size-3.5" />
-                  {ui("reviewqueue.topPriority")}{triageLabel(headline.triage_tier)}
+                  {ui("reviewqueue.topPriority")}
+                  {triageLabel(headline.triage_tier)}
                 </span>
                 <Link
                   href={`/function/findings/detail?id=${encodeURIComponent(headline.finding_id || headline.id)}`}

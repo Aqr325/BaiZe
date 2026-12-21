@@ -1090,11 +1090,11 @@
 
 @keyframes magic-bento-switch-knob {
   from {
-    background: var(--mb-ink);
+    background-color: var(--mb-ink);
     transform: none;
   }
   to {
-    background: var(--mb-accent-ink);
+    background-color: var(--mb-accent-ink);
     transform: translateX(10px);
   }
 }

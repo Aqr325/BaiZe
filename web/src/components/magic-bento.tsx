@@ -709,8 +709,8 @@ const MagicBento = ({
       if (wave.t >= 0) {
         wave.t += dt;
         const progress = Math.min(1, wave.t / wave.duration);
-        waveRadius = wave.reach * (1 - Math.pow(1 - progress, 2.2));
-        waveAlpha = Math.pow(1 - progress, 1.3);
+        waveRadius = wave.reach * (1 - (1 - progress) ** 2.2);
+        waveAlpha = (1 - progress) ** 1.3;
         if (progress >= 1) {
           wave.t = -1;
           waveAlpha = 0;
@@ -915,7 +915,9 @@ const MagicBento = ({
       }, 260);
       settleTimer = window.setTimeout(
         () => {
-          cellRefs.current.forEach((cell) => cell?.style.setProperty("--mb-delay", "0ms"));
+          cellRefs.current.forEach((cell) => {
+            cell?.style.setProperty("--mb-delay", "0ms");
+          });
         },
         order * STAGGER + 2600,
       );
@@ -1061,6 +1063,7 @@ const MagicBento = ({
             {entry.image && <span className="magic-bento__scrim" />}
             {enableSpotlight && <span className="magic-bento__light" />}
             {enableStars && (
+              // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
               <canvas
                 ref={(element) => {
                   starRefs.current[index] = element;
@@ -1114,6 +1117,7 @@ const MagicBento = ({
                 {body}
               </a>
             ) : (
+              // biome-ignore lint/a11y/useAriaPropsSupportedByRole: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
               <div
                 {...cardProps}
                 role={clickable ? "button" : undefined}

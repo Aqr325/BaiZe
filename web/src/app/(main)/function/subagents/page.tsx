@@ -61,6 +61,7 @@ export default function SubagentsPage() {
   const [busyId, setBusyId] = React.useState<string>("");
   const [error, setError] = React.useState<string>("");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the loader.
   const load = React.useCallback(async () => {
     setLoading(true);
     setError("");
@@ -79,6 +80,7 @@ export default function SubagentsPage() {
     void load();
   }, [load]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the callback.
   const cancel = React.useCallback(
     async (sub: SubagentRun) => {
       setBusyId(sub.subagent_id);

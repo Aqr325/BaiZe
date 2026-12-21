@@ -159,6 +159,7 @@ export default function MemoriesPage() {
     }
   }, [q, scope, kind, status, entity]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadEntities is stable; this effect intentionally runs once on mount.
   React.useEffect(() => {
     void loadStats();
     void loadEntities();

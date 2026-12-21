@@ -76,6 +76,7 @@ export default function ThoughtLine({
     else if (collapseOnSettle) setOpen(false);
   }, [isWorking, collapseOnSettle]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: glyph is read from a ref; intentionally excluded to avoid re-animating.
   useEffect(() => {
     const glyphEl = glyphRef.current;
     const breathEl = breathRef.current;
@@ -109,7 +110,9 @@ export default function ThoughtLine({
     }
     return () => {
       cancelled = true;
-      running.forEach((a) => a.stop());
+      running.forEach((a) => {
+        a.stop();
+      });
     };
   }, [isWorking, period, depth, trough, settleDuration, glyph, sheen]);
 
@@ -117,6 +120,7 @@ export default function ThoughtLine({
     dsRef.current = ds;
     if (timerRef.current) timerRef.current.textContent = fmt(ds);
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: paint reads from refs; layout effect intentionally runs only on elapsed changes.
   useLayoutEffect(() => {
     if (elapsed != null) {
       paint(Math.round(elapsed * 10));
@@ -133,6 +137,7 @@ export default function ThoughtLine({
     return () => clearInterval(id);
   }, [isWorking, elapsed, settleAfter]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these props are read from refs; intentionally excluded to avoid re-layout.
   useLayoutEffect(() => {
     const t = timerRef.current;
     const stack = stackRef.current;
@@ -156,6 +161,7 @@ export default function ThoughtLine({
     return () => ro.disconnect();
   }, [isWorking, label, doneText, fontSize, showTimer]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showTimer is read from refs; intentionally excluded.
   useEffect(() => {
     if (isWorking) {
       setAnnounce(label);

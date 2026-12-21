@@ -360,21 +360,21 @@ function toG6Nodes(
       // Two generous columns keep long host names readable. A single column is
       // used for short groups so the parent/child relationship remains obvious.
       if (items.length <= 8) {
-        items.forEach((rn, index) =>
+        items.forEach((rn, index) => {
           positions.set(rn.key, {
             x: (zoneBounds[zone][0] + zoneBounds[zone][1]) / 2,
             y: 90 + ((index + 1) * (virtualHeight - 150)) / (items.length + 1),
-          }),
-        );
+          });
+        });
       } else {
         const columns = [zoneBounds[zone][0] + 105, zoneBounds[zone][1] - 105];
         const rows = Math.ceil(items.length / 2);
-        items.forEach((rn, index) =>
+        items.forEach((rn, index) => {
           positions.set(rn.key, {
             x: columns[index % 2],
             y: 90 + ((Math.floor(index / 2) + 1) * (virtualHeight - 150)) / (rows + 1),
-          }),
-        );
+          });
+        });
       }
     }
   } else {
@@ -840,6 +840,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
     [data, expanded, viewMode],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: viewMode is already reflected through renderNodes; memo need not re-run on it.
   const displayNodes = React.useMemo(() => renderNodes, [renderNodes, viewMode]);
   const displayNodeKeys = React.useMemo(() => new Set(displayNodes.map((node) => node.key)), [displayNodes]);
   const displayEdges = React.useMemo(

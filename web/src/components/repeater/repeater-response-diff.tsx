@@ -53,6 +53,7 @@ export function RepeaterResponseDiffDialog({
   const [baseId, setBaseId] = React.useState("");
   const [targetId, setTargetId] = React.useState("");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: history entries are read once on open; intentionally excluded to avoid resetting selections.
   React.useEffect(() => {
     if (open) {
       // 默认对比「最近一次 vs 上一次」；不足两次则置空由空态提示。
@@ -153,7 +154,9 @@ export function RepeaterResponseDiffDialog({
                   <Badge variant="outline" className="border-rose-300/60 text-rose-700">
                     -{removed}
                   </Badge>
-                  <span className="text-muted-foreground">{same} {ui("repeater.diff.sameLines")}</span>
+                  <span className="text-muted-foreground">
+                    {same} {ui("repeater.diff.sameLines")}
+                  </span>
                 </div>
                 <div className="max-h-[45vh] min-h-0 flex-1 overflow-auto rounded-md border font-mono text-[11px] leading-5">
                   {diff.map((line, idx) => (

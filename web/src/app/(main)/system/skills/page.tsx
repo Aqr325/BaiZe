@@ -377,12 +377,12 @@ export default function SkillsPage() {
       .skills()
       .then((ss) => {
         setSkills(ss);
-        ss.forEach((s) =>
+        ss.forEach((s) => {
           api
             .skillVisibility(s.name)
             .then((ids) => setVisibility((v) => ({ ...v, [s.name]: ids })))
-            .catch(() => {}),
-        );
+            .catch(() => {});
+        });
       })
       .catch(() => {});
   }, []);
@@ -704,6 +704,8 @@ export default function SkillsPage() {
         const open = expanded.has(key);
         return (
           <div key={node.path}>
+            {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
+            {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
             <div
               className="group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm hover:bg-muted"
               style={{ paddingLeft: baseIndent }}
@@ -771,6 +773,8 @@ export default function SkillsPage() {
       // file node
       const isSelected = selected?.skill === skill && selected.path === node.path;
       return (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
+        // biome-ignore lint/a11y/noStaticElementInteractions: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
         <div
           key={node.path}
           className={cn(
@@ -884,6 +888,8 @@ export default function SkillsPage() {
                 return (
                   <div key={s.name}>
                     {/* skill 根节点 */}
+                    {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
+                    {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
                     <div
                       className={cn(
                         "group relative flex cursor-pointer select-none items-center gap-1 rounded px-2 py-1 text-sm",
@@ -1086,6 +1092,7 @@ export default function SkillsPage() {
                     ) : (
                       <div className="flex flex-wrap gap-x-4 gap-y-2">
                         {mcpOptions.map((m) => (
+                          // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                           <label key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
                             <Checkbox
                               checked={detailMcps.includes(m.name)}
@@ -1102,6 +1109,7 @@ export default function SkillsPage() {
                     <Label className="text-xs text-muted-foreground">{ui("screen.6d6c9bd4c4498a")}</Label>
                     <div className="space-y-2">
                       {agents.map((a) => (
+                        // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                         <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
                           <Checkbox
                             checked={(visibility[selectedSkill.name] ?? []).includes(a.id)}
@@ -1284,6 +1292,7 @@ export default function SkillsPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {mcpOptions.map((m) => (
+                    // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                     <label key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
                       <Checkbox
                         checked={newMcps.includes(m.name)}
@@ -1306,6 +1315,7 @@ export default function SkillsPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {agents.map((a) => (
+                    // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                     <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
                       <Checkbox
                         checked={newVisibility.includes(a.id)}

@@ -49,6 +49,7 @@ export default function PentestReportsPage() {
   const [busyId, setBusyId] = React.useState<string>("");
   const [error, setError] = React.useState<string>("");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the loader.
   const load = React.useCallback(async () => {
     setLoading(true);
     setError("");
@@ -67,6 +68,7 @@ export default function PentestReportsPage() {
     void load();
   }, [load]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the callback.
   const download = React.useCallback(
     async (task: Task, format: "html" | "md" | "butian") => {
       setBusyId(task.id + format);

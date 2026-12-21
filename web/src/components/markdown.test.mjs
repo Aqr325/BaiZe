@@ -1,8 +1,10 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 
 // markdown.tsx reads the UI locale through a React hook that needs a provider
 // and a bundler. Stub it so the behaviour tests run under plain `node --test`.

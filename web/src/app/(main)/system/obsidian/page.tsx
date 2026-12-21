@@ -31,6 +31,7 @@ export default function ObsidianPage() {
   const [syncing, setSyncing] = React.useState(false);
   const [result, setResult] = React.useState<ObsidianSyncResult | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: vault is read once for defaulting; intentionally excluded to avoid reset loop.
   const loadStatus = React.useCallback(async () => {
     try {
       const s = await api.obsidianStatus();

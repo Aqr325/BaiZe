@@ -184,13 +184,11 @@ function AuthenticatedImage({ src, alt, ...props }: React.ImgHTMLAttributes<HTML
 // is degraded to a plain link. Exported for the behaviour test.
 const IMAGE_URL_DUMMY_ORIGIN = "http://localhost.invalid";
 
-export function sameOriginImageSrc(
-  src: string | undefined,
-  origin?: string,
-): string | undefined {
+export function sameOriginImageSrc(src: string | undefined, origin?: string): string | undefined {
   if (typeof src !== "string" || src.length === 0) return undefined;
   // Backslashes are treated as slashes by browsers, and control chars can be
   // stripped silently — both are classic same-origin confusion tricks.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 故意匹配所有 C0 控制字符，拦截同域混淆攻击
   if (/[\u0000-\u001f\u007f\\]/.test(src)) return undefined;
 
   const isRelative = src.startsWith("/") && !src.startsWith("//");

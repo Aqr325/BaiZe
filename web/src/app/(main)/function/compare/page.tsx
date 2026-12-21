@@ -78,6 +78,7 @@ export default function TaskComparePage() {
       .catch(() => setTasks([]));
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the callback.
   const run = React.useCallback(async () => {
     if (!a || !b || a === b) return;
     setLoading(true);

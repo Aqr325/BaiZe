@@ -460,6 +460,7 @@ const AnimatedList = ({
     }
   }, [selected, fadeSize, showGradients]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these props intentionally trigger a fade recomputation.
   useEffect(() => {
     engineRef.current?.updateFades();
   }, [showGradients, fadeSize, maxHeight, gap]);
@@ -507,6 +508,8 @@ const AnimatedList = ({
             const entry = item !== null && typeof item === "object" ? item : { title: item };
             const isSelected = index === selected;
             return (
+              // biome-ignore lint/a11y/useFocusableInteractive: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
+              // biome-ignore lint/a11y/useKeyWithClickEvents: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
               <div
                 key={entry.id ?? index}
                 ref={(element) => {

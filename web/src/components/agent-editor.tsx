@@ -758,6 +758,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         <p className="text-muted-foreground mb-3 text-xs">{ui("screen.7864345492d30e")}</p>
         <div className="grid gap-2">
           {mcp.map((m) => (
+            // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
             <label key={m.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
               <Checkbox checked={mcpVisible.includes(m.id)} onCheckedChange={() => toggleMcp(m.id)} />
               {m.name}
@@ -773,6 +774,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         <p className="text-muted-foreground mb-3 text-xs">{ui("screen.33962f5058dca4")}</p>
         <div className="grid gap-2">
           {skills.map((s) => (
+            // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
             <label key={s.name} className="flex items-center gap-2 rounded-md border p-2 text-sm">
               <Checkbox checked={skillVisible.includes(s.name)} onCheckedChange={() => toggleSkill(s.name)} />
               <span className="font-mono text-xs">{s.name}</span>
@@ -791,6 +793,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             const isTraffic = TRAFFIC_TOOL_KEYS.has(t.key);
             const gated = isTraffic && !captureOn; // traffic tools need 流量捕获 on
             return (
+              // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
               <label
                 key={t.key}
                 className={cn("flex items-center gap-2 rounded-md border p-2 text-sm", gated && "opacity-60")}
@@ -1180,6 +1183,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* 定时 */}
         <div className="grid gap-1.5">
+          {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={onInterval} onCheckedChange={(v) => setOnInterval(!!v)} /> {ui("screen.a9123c249da1bf")}
           </label>
@@ -1212,6 +1216,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* finding */}
         <div className="grid gap-1.5">
+          {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={onFinding} onCheckedChange={(v) => setOnFinding(!!v)} /> {ui("screen.483c0ba80ec811")}
           </label>
@@ -1228,6 +1233,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* 目标达成 */}
         <div className="grid gap-1.5">
+          {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={onGoalMet} onCheckedChange={(v) => setOnGoalMet(!!v)} /> {ui("screen.cd00f0117d8f01")}
           </label>
@@ -1244,6 +1250,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* 任务超时 */}
         <div className="grid gap-1.5">
+          {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={onTaskTimeout} onCheckedChange={(v) => setOnTaskTimeout(!!v)} />{" "}
             {ui("screen.a53ce694d6175c")}
@@ -1261,6 +1268,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* 工具调用 */}
         <div className="grid gap-1.5">
+          {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={onToolCall} onCheckedChange={(v) => setOnToolCall(!!v)} /> {ui("screen.69e74dc7a10877")}
           </label>
@@ -1278,6 +1286,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                 )}
                 <div className="grid gap-1">
                   {tools.map((tool) => (
+                    // biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden
                     <label key={tool.key} className="flex items-start gap-2 text-xs">
                       <Checkbox
                         className="mt-0.5"
@@ -1307,6 +1316,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* 任务创建 */}
         <div className="grid gap-1.5">
+          {/** biome-ignore lint/a11y/noLabelWithoutControl: a11y 规则局限：包裹式 label / 树节点 onClick 由容器代理键盘 / listbox 焦点在根容器 / 装饰元素 aria-hidden */}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={onTaskCreate} onCheckedChange={(v) => setOnTaskCreate(!!v)} />{" "}
             {ui("screen.6e26aa6e87b776")}

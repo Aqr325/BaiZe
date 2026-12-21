@@ -95,6 +95,7 @@ export default function InsightsPage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ui is locale-stable; error text need not retrigger the loader.
   const load = React.useCallback(
     async (d: number) => {
       setLoading(true);
@@ -111,6 +112,7 @@ export default function InsightsPage() {
     [],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load is intentionally excluded; effect runs only when days changes.
   React.useEffect(() => {
     void load(days);
     // eslint-disable-next-line react-hooks/exhaustive-deps
