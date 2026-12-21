@@ -298,6 +298,7 @@ func sandboxShellCmd() (string, []string) {
 // 内核<5.13）会稳定 EPERM，auto 策略 fail-open 继续执行命令，此时：
 //   - 命令结果不该带内部诊断前缀（会破坏输出契约，也吓到用户）；
 //   - 降级本身不是错误（命令确实跑完了）。
+//
 // 只剥「degraded / privileges dropped to」这类降级与降权成功提示。
 // 硬失败（[sandbox] exec ... / missing exec target / ... failed (strict)）
 // 不含 "degraded"，一律保留——那些意味着命令没跑成，用户必须看到。
