@@ -9,6 +9,11 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
+// landlockProbeEnv 标记「当前进程是 landlock 探测子进程」。声明放在本文件
+// （非平台限定）以便 TestMain 在所有平台都能读取；Linux 侧的
+// sandbox_landlock_linux_runtime_test.go 复用同一个键。
+const landlockProbeEnv = "BAIZE_TEST_LANDLOCK_PROBE"
+
 // TestMain acquires a PostgreSQL advisory lock (7337741002) for the entire
 // agent test suite so cross-package DELETE cleanup races with db/server
 // packages are avoided when running `go test ./...`.
@@ -23,6 +28,14 @@ func TestMain(m *testing.M) {
 	// 必须先于任何 DB/套件逻辑处理，子进程才能正确 exec bash 而非重跑测试。
 	if len(os.Args) > 1 && os.Args[1] == "__sandbox__" {
 		os.Exit(RunSandboxChild(os.Args[2:]))
+	}
+	// landlock 探测子进程：不碰 DB，也不能抢父进程持有的 advisory lock——
+	// pg_advisory_lock 不可重入，子进程 TestMain 再抢 7337741002 会永久阻塞，
+	// 父进程的 cmd.Output() 随之永久等待（agent 包 test timed out after
+	// 10m0s，栈顶 sandbox_landlock_linux_runtime_test.go:35 → testmain_test.go:40）。
+	// 该子进程只做 landlock 写探测，无 DB 依赖，直接跑套件即可。
+	if os.Getenv(landlockProbeEnv) != "" {
+		os.Exit(m.Run())
 	}
 	dsn, err := db.TestDSN()
 	if err != nil {

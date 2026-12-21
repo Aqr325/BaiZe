@@ -9,6 +9,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,26 @@ import (
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
+
+// sandboxSleepCommand 返回当前平台的 5 秒睡眠命令：Windows 用 PowerShell 的
+// Start-Sleep，Linux/Unix 用 bash 的 sleep。测试跨端运行（CI Linux + 本地
+// Windows），PowerShell 专有语法在 bash 上会 command not found → exit 127，
+// 破坏超时即杀断言。
+func sandboxSleepCommand() string {
+	if runtime.GOOS == "windows" {
+		return "Start-Sleep -Seconds 5"
+	}
+	return "sleep 5"
+}
+
+// sandboxTaskIDEchoCommand 返回当前平台读取 BAIZE_TASK_ID 的命令：Windows 用
+// $env:BAIZE_TASK_ID，Linux/Unix 用 $BAIZE_TASK_ID。
+func sandboxTaskIDEchoCommand() string {
+	if runtime.GOOS == "windows" {
+		return "echo $env:BAIZE_TASK_ID"
+	}
+	return "echo $BAIZE_TASK_ID"
+}
 
 // sandboxBashIn 构造 SandboxBash 的输入 JSON。
 func sandboxBashIn(command string, timeoutMS int, bg bool) json.RawMessage {
@@ -98,7 +119,7 @@ func TestSandboxBashExitCode(t *testing.T) {
 // TestSandboxBashTimeoutKill 超时即杀（不转后台）。
 func TestSandboxBashTimeoutKill(t *testing.T) {
 	start := time.Now()
-	res, _ := runSandboxBash(context.Background(), sandboxBashIn("Start-Sleep -Seconds 5", 600, false), &actool.ToolContext{})
+	res, _ := runSandboxBash(context.Background(), sandboxBashIn(sandboxSleepCommand(), 600, false), &actool.ToolContext{})
 	if !res.IsError || !strings.Contains(resText(res), "[command timed out after") {
 		t.Fatalf("超时应报 [command timed out after]，got IsError=%v text=%q", res.IsError, resText(res))
 	}
@@ -130,7 +151,7 @@ func TestSandboxBashBackgroundDelegate(t *testing.T) {
 // TestSandboxBashBazeTaskID 前台子进程 env 含 BAIZE_TASK_ID（M0 注入落位）。
 func TestSandboxBashBazeTaskID(t *testing.T) {
 	tc := &actool.ToolContext{Env: []string{"BAIZE_TASK_ID=42/7", "SANDBOX_PROBE=1"}}
-	res, err := runSandboxBash(context.Background(), sandboxBashIn("echo $env:BAIZE_TASK_ID", 0, false), tc)
+	res, err := runSandboxBash(context.Background(), sandboxBashIn(sandboxTaskIDEchoCommand(), 0, false), tc)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}

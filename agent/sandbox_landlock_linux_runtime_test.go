@@ -24,8 +24,8 @@ import (
 	"testing"
 )
 
-// landlockProbeEnv 标记「当前进程是 landlock 探测子进程」。
-const landlockProbeEnv = "BAIZE_TEST_LANDLOCK_PROBE"
+// landlockProbeEnv 常量声明在 testmain_test.go（非平台限定），TestMain 与
+// 本文件共用同一键，避免两处字符串漂移。
 
 // TestSandboxLandlockRuntimeProbesWriteBlocking 验证 landlock 写屏蔽的真实生效性。
 func TestSandboxLandlockRuntimeProbesWriteBlocking(t *testing.T) {

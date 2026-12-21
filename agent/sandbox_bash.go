@@ -163,7 +163,7 @@ func runSandboxBashForeground(ctx context.Context, tc *actool.ToolContext, comma
 	waitErr := cmd.Wait()
 	sb.release() // KILL_ON_JOB_CLOSE：job 关闭即杀任何残留（防泄漏）
 
-	out := actool.Capture(tc, buf.String())
+	out := actool.Capture(tc, stripSandboxDiagnostics(buf.String()))
 	if cctx.Err() == context.DeadlineExceeded {
 		sb.kill() // 超时即杀整棵树（不再转后台——转后台=脱离沙箱约束=逃逸窗口）
 		return actool.Errorf(out + fmt.Sprintf("\n\n[command timed out after %s]", timeout)), nil
@@ -287,6 +287,34 @@ func sandboxShellCmd() (string, []string) {
 		return p, []string{"-c"}
 	}
 	return "/bin/bash", []string{"-c"}
+}
+
+// stripSandboxDiagnostics 剥离沙箱「降级」诊断行，避免它们混进工具结果。
+//
+// 沙箱子进程（runSandboxChild）把降级/信息日志打到自己的 stderr，而
+// runSandboxBashForeground 把 stdout+stderr 合并进同一个 buf——于是
+// 「[sandbox] landlock unavailable (degraded...)」这类行会变成命令输出的一部分。
+// landlock 在受限环境（GitHub Actions runner 的 seccomp 拦截 landlock_restrict_self、
+// 内核<5.13）会稳定 EPERM，auto 策略 fail-open 继续执行命令，此时：
+//   - 命令结果不该带内部诊断前缀（会破坏输出契约，也吓到用户）；
+//   - 降级本身不是错误（命令确实跑完了）。
+// 只剥「degraded / privileges dropped to」这类降级与降权成功提示。
+// 硬失败（[sandbox] exec ... / missing exec target / ... failed (strict)）
+// 不含 "degraded"，一律保留——那些意味着命令没跑成，用户必须看到。
+func stripSandboxDiagnostics(s string) string {
+	if !strings.Contains(s, "[sandbox] ") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	out := lines[:0:0]
+	for _, ln := range lines {
+		if strings.HasPrefix(ln, "[sandbox] ") &&
+			(strings.Contains(ln, "degraded") || strings.Contains(ln, "privileges dropped to")) {
+			continue
+		}
+		out = append(out, ln)
+	}
+	return strings.Join(out, "\n")
 }
 
 // sandboxShort 复刻 SDK short：命令截断为紧凑单行标签。
