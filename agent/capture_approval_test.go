@@ -77,12 +77,12 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 			provider := captureUsageProvider{stream: func(_ context.Context, yield func(llm.StreamEvent, error) bool) {
 				turn++
 				events := []llm.StreamEvent{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}}
-			if turn == 1 {
-				events = []llm.StreamEvent{
-					{Type: llm.SEToolUseStart, ToolID: "probe-call", ToolName: "Bash"},
-					{Type: llm.SEToolInputJSON, Text: `{"command":"sudo -v"}`}, {Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				if turn == 1 {
+					events = []llm.StreamEvent{
+						{Type: llm.SEToolUseStart, ToolID: "probe-call", ToolName: "Bash"},
+						{Type: llm.SEToolInputJSON, Text: `{"command":"sudo -v"}`}, {Type: llm.SEMessageDelta, StopReason: "tool_use"},
+					}
 				}
-			}
 				for _, event := range events {
 					if !yield(event, nil) {
 						return
