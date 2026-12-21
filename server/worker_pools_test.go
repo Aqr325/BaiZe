@@ -123,6 +123,31 @@ func TestWorkerPoolSettingsRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	// restoreTaskRuntimes 会为库里每个恢复的任务派生 engine worker（写 m.dir，即 001）。
+	// 上面的 defer cancel() 只让 ctx 失效，并不等 worker 真正退出——TempDir 清理时它们
+	// 还在写 001，RemoveAll 报 "directory not empty"。这里显式排空（带超时兜底，避免某个
+	// worker 卡在慢调用上把整包测试挂死）；注册在 001 的 RemoveAll 之后，故 LIFO 保证它先跑。
+	t.Cleanup(func() {
+		s.engine.runtimeMu.Lock()
+		rts := make([]*taskRuntime, 0, len(s.engine.runtimes))
+		for _, rt := range s.engine.runtimes {
+			rt.cancel()
+			rts = append(rts, rt)
+		}
+		s.engine.runtimeMu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			for _, rt := range rts {
+				rt.wg.Wait()
+			}
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Log("engine worker drain timed out; proceeding with TempDir cleanup")
+		}
+	})
 	if _, err := m.pg.Exec("DELETE FROM settings WHERE key=$1", settingWorkerPools); err != nil {
 		t.Fatal(err)
 	}
