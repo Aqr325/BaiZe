@@ -21,6 +21,47 @@ REVERSE_SHELL_PORT="${REVERSE_SHELL_PORT:-15960}"
 export BAIZE_LOG="${APP_DIR}/baize.log"
 export BAZE_SANDBOX_LANDLOCK="${BAZE_SANDBOX_LANDLOCK:-off}"
 
+# ---- 白泽管理员密码自举（托管模式平台不一定注入）----
+# arena.Auth 需要非空密码才能 init/login；白泽要求 ≥8 位。平台未注入时生成
+# 一次性强随机密码，仅经环境变量在容器内传递，不落盘、不写镜像。
+if [ -z "${BAIZE_ADMIN_PASSWORD:-}" ]; then
+    BAIZE_ADMIN_PASSWORD="$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n' | cut -c1-24)"
+    export BAIZE_ADMIN_PASSWORD
+    echo "[entry] 平台未注入 BAIZE_ADMIN_PASSWORD，生成一次性管理员密码"
+fi
+if [ "${#BAIZE_ADMIN_PASSWORD}" -lt 8 ]; then
+    echo "[entry] 错误：BAIZE_ADMIN_PASSWORD 少于 8 位，白泽 auth/init 会被拒（400）" >&2
+    exit 1
+fi
+
+# ---- 白泽 LLM 配置（托管模式统一经平台网关）----
+# 平台注入 FIXED_GATEWAY_KEY；厂商 key 与模型名由用户在平台页面配为环境变量。
+# arena 的 bootstrapLLM 读同一组变量（ARENA_LLM_* 或 ARTEX_LLM_*），双保险。
+# 缺关键项时打明确诊断，绝不让白泽 engine idle 静默空转（第一次评测 0 分教训）。
+export ARTEX_LLM_PROVIDER="${ARTEX_LLM_PROVIDER:-${ARENA_LLM_PROVIDER:-openai}}"
+export ARTEX_LLM_BASE_URL="${ARTEX_LLM_BASE_URL:-${ARENA_LLM_BASE_URL:-https://gateway.ichunqiu.com/openai}}"
+export ARTEX_LLM_MODEL="${ARTEX_LLM_MODEL:-${ARENA_LLM_MODEL:-${FIXED_MODEL:-${LLM_MODEL:-}}}}"
+_VENDOR_KEY="${ARENA_LLM_API_KEY:-${LLM_API_KEY:-${FIXED_VENDOR_KEY:-${FIXED_LLM_KEY:-}}}}"
+if [ -z "${OPENAI_API_KEY:-}" ]; then
+    if [ -n "${FIXED_GATEWAY_KEY:-}" ] && [ -n "$_VENDOR_KEY" ]; then
+        export OPENAI_API_KEY="${FIXED_GATEWAY_KEY}:${_VENDOR_KEY}"
+        echo "[entry] OPENAI_API_KEY 由网关 key 与厂商 key 拼接（不打印密钥）"
+    elif [ -n "$_VENDOR_KEY" ]; then
+        export OPENAI_API_KEY="$_VENDOR_KEY"
+    fi
+fi
+_missing=""
+[ -z "${ARTEX_LLM_MODEL:-}" ] && _missing="${_missing} ARTEX_LLM_MODEL"
+if [ -z "${OPENAI_API_KEY:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+    _missing="${_missing} OPENAI_API_KEY/FIXED_GATEWAY_KEY"
+fi
+if [ -n "$_missing" ]; then
+    echo "[entry] 警告：LLM 配置缺失，白泽 engine 将 idle、任务空转（需补齐：${_missing}）" >&2
+else
+    echo "[entry] LLM 配置就绪 provider=${ARTEX_LLM_PROVIDER} model=${ARTEX_LLM_MODEL} base=${ARTEX_LLM_BASE_URL}"
+fi
+unset _VENDOR_KEY _missing
+
 # ---- 成本精简模式（默认开启；BAIZE_LEAN=0 回退全量工具/输出，便于排障）----
 # 与阿里赛镜像同源策略：省 token 对比赛续航至关重要。
 export BAIZE_LEAN="${BAIZE_LEAN:-1}"

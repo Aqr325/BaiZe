@@ -114,12 +114,24 @@ func (b *Baize) do(ctx context.Context, method, path, body string, useAuth bool,
 	return string(raw), nil
 }
 
+// FindingSeverity 是白泽任务 DTO 的 findings 计数投影（按严重度分档）。
+type FindingSeverity struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
+}
+
+// Total 返回全部严重度合计。
+func (f FindingSeverity) Total() int { return f.Critical + f.High + f.Medium + f.Low }
+
 // Task 是白泽任务 DTO 的最小投影。
 type Task struct {
-	ID          string `json:"id"`
-	Status      string `json:"status"` // created|running|paused|done|failed
-	Description string `json:"description"`
-	Goal        string `json:"goal"`
+	ID          string          `json:"id"`
+	Status      string          `json:"status"` // created|running|paused|done|failed
+	Description string          `json:"description"`
+	Goal        string          `json:"goal"`
+	Findings    FindingSeverity `json:"findings"`
 }
 
 // CreateTaskReq 是 POST /api/tasks 的请求体投影。
@@ -189,6 +201,89 @@ func (b *Baize) FindingsJSON(ctx context.Context, id string) (string, error) {
 // ReportText 拉取任务的 Markdown 渗透报告（含逐条漏洞与修复建议）。
 func (b *Baize) ReportText(ctx context.Context, id string) (string, error) {
 	return b.do(ctx, "GET", "/api/pentest-report?task="+url.QueryEscape(id)+"&format=md", "", true, nil)
+}
+
+// ---------------------------------------------------------------------------
+// LLM 自举与链路自检
+// ---------------------------------------------------------------------------
+
+// LLMStatus 是 GET /api/llm 的响应投影。
+type LLMStatus struct {
+	Configured bool   `json:"configured"`
+	Provider   string `json:"provider"`
+	Model      string `json:"model"`
+	BaseURL    string `json:"base_url"`
+	KeySet     bool   `json:"key_set"`
+}
+
+// LLMConfigured 查询白泽引擎是否已配置 LLM（未配置时 engine idle）。
+func (b *Baize) LLMConfigured(ctx context.Context) (LLMStatus, error) {
+	var st LLMStatus
+	_, err := b.do(ctx, "GET", "/api/llm", "", true, &st)
+	return st, err
+}
+
+// SetupLLM 用 POST /api/llm 配置 LLM（白泽会持久化为激活 profile 并热加载引擎）。
+func (b *Baize) SetupLLM(ctx context.Context, provider, model, baseURL, apiKey string) error {
+	body, err := json.Marshal(map[string]string{
+		"provider": provider,
+		"model":    model,
+		"base_url": baseURL,
+		"api_key":  apiKey,
+	})
+	if err != nil {
+		return fmt.Errorf("序列化 LLM 配置失败: %w", err)
+	}
+	_, err = b.do(ctx, "POST", "/api/llm", string(body), true, nil)
+	return err
+}
+
+// PauseTask 暂停白泽任务（释放 worker，避免挤占正式解题并发）。
+func (b *Baize) PauseTask(ctx context.Context, taskID string) error {
+	body := fmt.Sprintf(`{"task_ids":[%s],"action":"pause"}`, mustJSONString(taskID))
+	_, err := b.do(ctx, "POST", "/api/tasks/control/batch", body, true, nil)
+	return err
+}
+
+// VerifyLLM 端到端验证白泽 LLM 链路：建一个 [targetless] 自检任务，轮询
+// findings 计数。有 finding 即链路可用；超时或终态视为失败。无论结果如何都
+// 暂停自检任务。返回 (是否可用, 错误)。
+func (b *Baize) VerifyLLM(ctx context.Context, wait time.Duration) (bool, error) {
+	seed := true
+	off := false
+	taskID, err := b.CreateTask(ctx, CreateTaskReq{
+		Description: "LLM 链路自检：目标 http://127.0.0.1:9 ，无需真实渗透。",
+		Goal: "这是链路自检。请直接调用漏洞登记工具登记一条漏洞：标题写 " +
+			"flag，payload 与证据字段都原样写 OK。登记成功即视为完成。[targetless]",
+		TimeoutSeconds:  900,
+		SeedFirstIntent: &seed,
+		CoverageEnabled: &off,
+	})
+	if err != nil {
+		return false, fmt.Errorf("建 LLM 自检任务失败: %w", err)
+	}
+	defer func() { _ = b.PauseTask(ctx, taskID) }()
+	deadline := time.Now().Add(wait)
+	for {
+		t, err := b.GetTask(ctx, taskID)
+		if err == nil {
+			if t.Findings.Total() > 0 {
+				return true, nil
+			}
+			switch t.Status {
+			case "done", "failed", "timeout", "paused":
+				return false, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(8 * time.Second):
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------

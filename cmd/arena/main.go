@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -99,6 +100,8 @@ func main() {
 			"  本地模式：-ak/-sk/-task 或 ARTEX_ARENA_ACCESS_KEY/SECRET_KEY/TASK_UUID\n" +
 			"  托管模式：平台注入的 FIXED_ACCESS_KEY/FIXED_SECRET_KEY/FIXED_TASK_UUID 环境变量")
 	}
+	// 并发自适应：平台注入的节点数若小于 -concurrent，降档避免配额退避空转。
+	o.concurrent = adaptiveConcurrent(o.concurrent)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -142,6 +145,10 @@ func main() {
 	}
 	log.Printf("[arena] 白泽已认证（%s）", o.baizeURL)
 
+	// 托管自举：白泽未配置 LLM 时用环境变量配置并做端到端验证。
+	// 终结"无激活 profile → model_error 空转 0 分"（第一次评测教训）。
+	bootstrapLLM(ctx, baize)
+
 	qs, err := fetchQuestions(ctx, platform)
 	if err != nil {
 		log.Printf("[arena] 取题失败: %v", err)
@@ -173,6 +180,130 @@ func main() {
 	}
 	wg.Wait()
 	log.Printf("[arena] 全部题目处理结束，总耗时 %s", time.Since(started).Round(time.Second))
+}
+
+// ---------------------------------------------------------------------------
+// 托管自举：LLM 配置与并发自适应
+// ---------------------------------------------------------------------------
+
+// llmEnv 汇总 arena 可用于配置白泽的 LLM 凭据。
+type llmEnv struct {
+	provider string
+	model    string
+	baseURL  string
+	apiKey   string
+}
+
+// firstNonEmpty 返回第一个非空字符串。
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// llmFromEnv 从环境变量推导 LLM 配置。
+// 优先级：ARENA_LLM_*（arena 专用）> ARTEX_LLM_*（与白泽启动 fallback 同源）> 单 key 推断 provider。
+func llmFromEnv() (llmEnv, bool) {
+	provider := firstNonEmpty(os.Getenv("ARENA_LLM_PROVIDER"), os.Getenv("ARTEX_LLM_PROVIDER"))
+	model := firstNonEmpty(os.Getenv("ARENA_LLM_MODEL"), os.Getenv("ARTEX_LLM_MODEL"))
+	baseURL := firstNonEmpty(os.Getenv("ARENA_LLM_BASE_URL"), os.Getenv("ARTEX_LLM_BASE_URL"))
+	oaiKey := firstNonEmpty(os.Getenv("ARENA_LLM_API_KEY"), os.Getenv("OPENAI_API_KEY"))
+	anthKey := os.Getenv("ANTHROPIC_API_KEY")
+	if provider == "" {
+		switch {
+		case oaiKey != "":
+			provider = "openai"
+		case anthKey != "":
+			provider = "anthropic"
+		default:
+			return llmEnv{}, false
+		}
+	}
+	key := oaiKey
+	if provider == "anthropic" {
+		key = anthKey
+	}
+	if key == "" {
+		return llmEnv{}, false
+	}
+	if model == "" {
+		model = "gpt-4o"
+		if provider == "anthropic" {
+			model = "claude-opus-4-8"
+		}
+	}
+	return llmEnv{provider: provider, model: model, baseURL: baseURL, apiKey: key}, true
+}
+
+// adaptiveConcurrent 按平台注入的节点数降档并发，避免反复撞配额退避。
+func adaptiveConcurrent(defaultN int) int {
+	for _, k := range []string{"FIXED_NODE_COUNT", "PLATFORM_NODE_COUNT", "FIXED_MAX_NODES"} {
+		v := strings.TrimSpace(os.Getenv(k))
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			continue
+		}
+		if n < defaultN {
+			log.Printf("[arena] 平台注入节点数 %d 小于并发 %d，自动降档到 %d（%s）", n, defaultN, n, k)
+			return n
+		}
+		return defaultN
+	}
+	return defaultN
+}
+
+// bootstrapLLM 确保白泽引擎有可用 LLM，并做端到端验证。
+// 托管模式每次 PG 全新，白泽无激活 profile 时 engine idle，任务全部 model_error 空转
+// （第一次托管评测 0 分的根因）。处理顺序：
+//  1. 白泽已 configured → 直接验证；
+//  2. 未 configured → 用环境变量配置（POST /api/llm 持久化激活）→ 复检 → 验证。
+//
+// 验证失败只告警不中止（fail-open）：误判会把「探测不到」当成「一定不能跑」，牺牲整场。
+func bootstrapLLM(ctx context.Context, baize *Baize) {
+	st, err := baize.LLMConfigured(ctx)
+	if err != nil {
+		log.Printf("[llm] 白泽 LLM 状态查询失败（fail-open，依赖白泽启动 fallback）: %v", err)
+		st = LLMStatus{}
+	}
+	if !st.Configured {
+		cfg, ok := llmFromEnv()
+		if !ok {
+			log.Printf("[llm] 白泽未配置 LLM 且环境变量无可用凭据 —— 任务将 model_error 空转。" +
+				"请设置 ARENA_LLM_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY 并由平台注入")
+			return
+		}
+		log.Printf("[llm] 白泽未配置 LLM，用环境变量自举 provider=%s model=%s base_url=%s",
+			cfg.provider, cfg.model, clip(cfg.baseURL, 80))
+		if serr := baize.SetupLLM(ctx, cfg.provider, cfg.model, cfg.baseURL, cfg.apiKey); serr != nil {
+			log.Printf("[llm] 白泽 LLM 自举失败: %v", serr)
+			return
+		}
+		if st2, e2 := baize.LLMConfigured(ctx); e2 == nil && st2.Configured {
+			log.Printf("[llm] 白泽 LLM 自举成功（%s / %s）", st2.Provider, st2.Model)
+		} else {
+			log.Printf("[llm] 白泽 LLM 自举后复检未确认 configured（继续，以白泽自身行为为准）")
+		}
+	} else {
+		log.Printf("[llm] 白泽 LLM 已配置：%s / %s", st.Provider, st.Model)
+	}
+
+	// 端到端验证：裸 ping 通过 ≠ 白泽能调通（白泽发的是带 tools 的复杂请求）。
+	ok, verr := baize.VerifyLLM(ctx, 60*time.Second)
+	switch {
+	case verr != nil:
+		log.Printf("[llm] 端到端 LLM 自检异常（fail-open，继续解题）: %v", verr)
+	case ok:
+		log.Printf("[llm] 端到端 LLM 自检通过（自检任务已产生 findings）")
+	default:
+		log.Printf("[llm] 警告：端到端 LLM 自检未产生 findings —— 白泽可能调不通模型，" +
+			"正式题将空转。请检查 ARENA_LLM_MODEL / ARENA_LLM_BASE_URL / ARENA_LLM_API_KEY")
+	}
 }
 
 // fetchQuestions 分页拉全量题目。

@@ -89,6 +89,12 @@ export ARTEX_LLM_MODEL=gpt-5
 export OPENAI_API_KEY=sk-...
 ```
 
+> **LLM 自举（arena 自动）**：白泽启动时若无激活 profile 会 fallback 到上述环境变量；
+> 若连环境变量都没配置（engine idle），**arena 会主动自举**——`GET /api/llm` 探测
+> `configured=false` 时用 `ARENA_LLM_*`（或 `ARTEX_LLM_*`）调 `POST /api/llm` 配置并持久化，
+> 然后做一次**端到端自检**（建自检任务、确认产生 findings）。这是终结「无激活 profile →
+> model_error 空转 0 分」的关键。变量读取优先级：`ARENA_LLM_PROVIDER` > `ARTEX_LLM_PROVIDER`。
+
 ### 4.3 启动白泽（需 PostgreSQL）
 
 ```bash
@@ -129,6 +135,11 @@ arena 启动后先对白泽做认证（`status → init（首次设密码）→ 
 > 当前任务的节点数（如 `1 节点`）。默认 `-concurrent 3` 只适用于 3 节点以上；
 > 1 节点的任务必须用 `-concurrent 1`，否则下发会返回 400「节点数量超过限制」
 > （该错误可恢复，arena 会先查后建，但白白浪费轮次）。
+>
+> **并发自适应（托管模式）**：arena 启动时自动读平台注入的节点数
+> `FIXED_NODE_COUNT` / `PLATFORM_NODE_COUNT` / `FIXED_MAX_NODES`，若小于 `-concurrent`
+> 则**自动降档**并打日志（`自动降档到 N`），避免反复撞配额退避空转。显式
+> `-concurrent` 仍是上限，不会被调高。
 
 ### 4.5 观察点
 
@@ -151,6 +162,12 @@ export OPENAI_API_KEY="${FIXED_GATEWAY_KEY}:${YOUR_VENDOR_KEY}"
 
 网关限制：同一 token 在途请求 ≤20（超出 429）、请求体 ≤32MB、上游 60s 无响应头返回 504。
 
+> **entrypoint 自动拼接**：`entrypoint-rhg.sh` 会读取平台注入的 `FIXED_GATEWAY_KEY` 与
+> 厂商 key（`FIXED_VENDOR_KEY` / `FIXED_LLM_KEY` / `LLM_API_KEY`），若 `OPENAI_API_KEY`
+> 未设则自动拼成 `FIXED_GATEWAY_KEY:VENDOR_KEY`（不打印密钥）。模型名可用
+> `FIXED_MODEL` / `LLM_MODEL` 提供。缺关键项会在容器日志打**明确诊断**，绝不让
+> 白泽 engine idle 静默空转（第一次托管评测 0 分的教训）。
+
 ### 5.2 镜像构建
 
 ```bash
@@ -164,10 +181,37 @@ docker build --platform linux/amd64 -f Dockerfile.rhg -t baize-rhg:v1 .
 
 镜像内**不含任何密钥**——AK/SK/task_uuid/网关 key 全部由平台注入。
 
+> **管理员密码自举**：`entrypoint-rhg.sh` 在平台未注入 `BAIZE_ADMIN_PASSWORD` 时，
+> 会生成一次性 24 位随机密码并经环境变量传给 arena（仅容器内传递，**不落盘、不写镜像**）；
+> 若注入的密码少于 8 位则直接 `exit 1`（白泽 `auth/init` 会拒 400）。arena 的
+> `Auth` 需要非空密码，缺这一环会在托管环境必死。
+
 ### 5.3 反弹 Shell 端口
 
 **15960/TCP** 为平台固定分配的反弹 Shell 端口。`entrypoint-rhg.sh` 已内置监听；
 若题目要求自建，务必监听 `0.0.0.0:15960`，不要占用其他端口。
+
+### 5.4 全自主闭环（评测启动后零人工）
+
+镜像一起来，容器内由 `entrypoint-rhg.sh` 前台拉起 arena，后续**全自动**：
+
+```
+签到/认证 ──► 取题 ──► 下发靶场实例 ──► 取目标环境 ──► 建白泽任务 ──► 渗透 ──► 交 flag ──► 关实例
+  │              │            │                        │                       │
+平台 HMAC      分页拉全量    先查后建（防 409/配额）   LLM 自举 + 端到端自检    周期性抢答提交
+```
+
+| 环节 | 实现 | 失败语义 |
+|---|---|---|
+| 认证 | `status → init → login` 拿 JWT | 密码缺失立即退出（entrypoint 已自举） |
+| 取题 | `GET /openapi/v1/questions` 分页 | 空列表直接退出 |
+| 取环境 | `deploy → 轮询 instance` 就绪（`status` 400 视为就绪） | 超时释放后重试 |
+| 作答 | 建白泽任务，`goal` 用题目原文（目标可能是 hostname 或 `nc ip port`） | LLM 未就绪只告警不中止 |
+| 交 flag | 每 30s 扫候选 flag **抢答提交**，提交去重 | 409/退避错误可恢复 |
+| 收尾 | 答题后 `close-after=true` 关实例**释放节点配额** | 单题硬超时强制 pause |
+
+> 关键：并发自适应 + LLM 自举 + 端到端自检三件套，保证容器起来后**不会因
+> 配置缺失而静默空转**——所有致命缺失都会变成容器日志里的明确诊断行。
 
 ## 六、题目类型与 flag 处理
 
