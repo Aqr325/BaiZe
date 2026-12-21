@@ -30,11 +30,13 @@ TU = "01a292bc-d6e5-76b5-923f-c38d78ddabb0"
 BAIZE = "http://127.0.0.1:8787"
 BAIZE_PASS = "baize_3190d30223ad458e9d5ec09a"
 LLM_PROFILE = 332
-TASK_TIMEOUT = 1800       # 30 分钟：14 题可在剩余赛程内全部覆盖
+TASK_TIMEOUT = 1800       # 30 分钟：单题白泽求解窗口
 STATUS_POLL = 5           # 靶场状态轮询
 TASK_POLL = 10            # 白泽任务轮询
+FLAG_SCAN_EVERY = 3       # 每 N 轮任务轮询扫一次 flag（≈30s），不等任务结束就抢答
 READY_MAX = 30 * 60       # 等靶场就绪上限
 DEPLOY_RETRY = 4
+GRACE_AFTER_TIMEOUT = 20  # 硬超时后给在途 worker 的收尾秒数，再强制 pause
 
 LOG = "rhg_drive.log"
 STATE = "rhg_drive_state.json"
@@ -102,6 +104,45 @@ def bz_login():
     if not tok:
         raise RuntimeError("白泽登录失败: %s" % lr)
     return tok
+
+
+def bz_pause(token, tid):
+    """暂停单个白泽任务（批量控制接口）。用于硬超时后掐断在途 worker。"""
+    try:
+        return bz_req("POST", "/api/tasks/control/batch",
+                      {"task_ids": [str(tid)], "action": "pause"}, token)
+    except Exception as e:
+        log("  暂停白泽任务 #%s 失败: %s" % (tid, e))
+        return None
+
+
+def bz_cleanup_orphans(token, keep_ids=None):
+    """启动时清理遗留的 running/queued 任务，避免占住白泽唯一执行槽。
+
+    昨天事故：首个被杀的驱动留下 #3009 孤儿任务一直跑，把后续所有任务堵在
+    queued。白泽单并发，必须保证队列里只有当前任务。
+    """
+    keep = {str(x) for x in (keep_ids or [])}
+    try:
+        r = bz_req("GET", "/api/tasks", None, token)
+    except Exception as e:
+        log("  孤儿扫描失败: %s" % e)
+        return 0
+    items = r.get("tasks") if isinstance(r, dict) else (r if isinstance(r, list) else [])
+    orphans = [str(t.get("id")) for t in (items or [])
+               if str(t.get("id")) not in keep
+               and (t.get("status") in ("running", "queued") or t.get("queued"))]
+    if not orphans:
+        return 0
+    log("  发现 %d 个孤儿任务，暂停: %s" % (len(orphans), orphans[:20]))
+    for i in range(0, len(orphans), 20):
+        try:
+            bz_req("POST", "/api/tasks/control/batch",
+                   {"task_ids": orphans[i:i + 20], "action": "pause"}, token)
+        except Exception as e:
+            log("  暂停孤儿批次失败: %s" % e)
+    time.sleep(2)  # 给调度器时间释放执行槽
+    return len(orphans)
 
 
 # ---------------- 平台业务封装 ----------------
@@ -214,6 +255,7 @@ def build_goal(q, inst):
         if q.get("attachment_url"):
             lines.append("题目附件（请下载后分析）：" + q["attachment_url"])
             lines.append("请下载该附件（压缩包/流量/二进制等），解压分析并提取其中的 flag。")
+        lines.append("找到答案后，必须在你的结论/发现中明确写出完整 flag 字符串（形如 flag{...} 或 {...}），不要只描述思路。")
         return "\n".join(lines)
     lines.append("渗透目标：" + addr)
     if inst.get("ip") and inst.get("port"):
@@ -222,7 +264,7 @@ def build_goal(q, inst):
         lines.append("SSH 入口：" + inst["ssh_url"])
     if inst.get("user_name") and inst.get("user_password"):
         lines.append("登录凭据：用户 %s" % inst["user_name"])
-    lines.append("授权范围仅限上述目标，完成渗透测试并找到 flag（形如 {…}）后提交。")
+    lines.append("授权范围仅限上述目标，完成渗透测试并找到 flag 后立即停止探索，明确写出完整 flag 字符串（形如 flag{...} 或 {...}）。")
     return "\n".join(lines)
 
 
@@ -231,6 +273,9 @@ FLAG_PATTERNS = [
     re.compile(r"(?i)flag\s*\{([^{}\n]{2,200})\}"),
     re.compile(r"(?i)(?:rhg|ctf|ichunqiu|qjctf|key|secret)\s*\{([^{}\n]{2,200})\}"),
     re.compile(r"(?i)\b[A-Za-z0-9_]{2,16}\{[^\s{}\n\"'\\]{4,200}\}"),
+    # 裸 {...} 兜底：题目明确答案为 {…} 型时白泽可能不写前缀。
+    # 仅接受字母/数字开头、纯 token 字符，避免把 JSON/中文正文误判。优先级最低。
+    re.compile(r"\{[A-Za-z0-9][A-Za-z0-9_\-\.]{3,199}\}"),
 ]
 
 
@@ -251,6 +296,10 @@ def extract_flags(sources, exclude_texts=None):
             for m in pat.finditer(src):
                 c = norm_flag(m.group(0))
                 if not c or c in seen:
+                    continue
+                # 裸括号兜底会把 flag{xxx} 的内部 {xxx} 再抓一遍（前缀正则在前，
+                # 此时 seen 已有长串）。短串若是已见长串的子串，丢弃避免重复提交。
+                if any(c != s and c in s for s in seen):
                     continue
                 if any(ex and ex != "" and c in ex for ex in exclude_texts):
                     continue
@@ -320,11 +369,50 @@ def wait_ready(docker_uuid, virtual):
         time.sleep(STATUS_POLL)
 
 
+def collect_flag_sources(token, tid):
+    """三源汇总：任务详情 / findings / pentest-report。任一源失败不影响其他源。"""
+    sources = []
+    for path in ("/api/tasks/%s" % tid,
+                 "/api/exploration/findings?task=%s&page=1&limit=200" % tid,
+                 "/api/pentest-report?task=%s&format=md" % tid):
+        try:
+            sources.append(bz_req("GET", path, None, token, raw=True))
+        except Exception as e:
+            log("  取 flag 源失败 %s: %s" % (path.split("?")[0], e))
+    return sources
+
+
+def scan_and_submit(token, tid, du, goal, submitted):
+    """扫一遍三源提取 flag 并逐个提交（去重）。返回 'hit' / 'tried' / 'noflag'。
+
+    关键优化：不等任务 done/failed。昨天 #3013 挂了 11 小时，白泽中途即使
+    找到 flag 也因任务未终态而从未提取提交——中途抢答可挽回这类得分。
+    """
+    flags = extract_flags(collect_flag_sources(token, tid), [goal])
+    fresh = [f for f in flags if f not in submitted]
+    if not fresh:
+        return "noflag" if not flags else "tried"
+    log("  提取到 %d 个候选 flag（新 %d）：%s" % (len(flags), len(fresh), fresh))
+    for f in fresh:
+        submitted.add(f)
+        try:
+            fr = q_submit(du, f)
+        except Exception as e:
+            log("  提交 %s 失败: %s" % (f, e))
+            continue
+        if fr.get("is_correct") == 1:
+            log("  ★命中 flag %s 得分 +%s" % (f, fr.get("score")))
+            return "hit"
+        log("  提交 %s 未命中（is_correct=%s notice=%s）" % (f, fr.get("is_correct"), fr.get("notice")))
+    return "tried"
+
+
 def solve_one(token, q):
     title = q.get("title")
     uuid = q.get("uuid")
     log("题目 %s «%s»（难度 %s，类型 %s）开始" % (uuid, title, q.get("difficult"), q.get("question_type")))
     inst = None
+    tid = None
     try:
         inst = acquire_instance(token, uuid)
         du = inst["docker_uuid"]
@@ -339,46 +427,54 @@ def solve_one(token, q):
             "seed_first_intent": True,
             "coverage_enabled": True,
             "llm_profile_id": LLM_PROFILE,
+            "plan_heartbeat_seconds": 900,  # 降低 planner 心跳频率（昨天 40min 内规划 7 次，白烧 token）
         }
         t = bz_req("POST", "/api/tasks", creq, token)
         tid = t.get("id")
         if not tid:
             raise RuntimeError("创建白泽任务失败: %s" % t)
-        log("  白泽任务 #%s 已启动" % tid)
-        # 轮询
+        log("  白泽任务 #%s 已启动（硬超时 %ss，每 %ss 抢答一次）" % (
+            tid, TASK_TIMEOUT, TASK_POLL * FLAG_SCAN_EVERY))
+
+        # 硬 wall-clock 超时：driver 自己掐表，不依赖白泽 deadline（昨天失效挂 11h）
         deadline = time.time() + TASK_TIMEOUT
+        submitted = set()
         status = "running"
+        loops = 0
         while True:
             time.sleep(TASK_POLL)
-            tt = bz_req("GET", "/api/tasks/" + str(tid), None, token)
-            status = tt.get("status", status)
+            loops += 1
+            try:
+                tt = bz_req("GET", "/api/tasks/" + str(tid), None, token)
+                status = tt.get("status", status)
+            except Exception as e:
+                log("  轮询任务 #%s 失败（继续）: %s" % (tid, e))
+                tt = {}
+
+            # 周期性抢答：每 FLAG_SCAN_EVERY 轮扫一次，不等终态
+            if loops % FLAG_SCAN_EVERY == 0:
+                r = scan_and_submit(token, tid, du, goal, submitted)
+                if r == "hit":
+                    bz_pause(token, tid)  # 命中后立即停任务，别再烧 token
+                    return "hit"
+
             if status in ("done", "failed"):
                 log("  白泽任务 #%s 状态 %s（run_seconds=%s）" % (tid, status, tt.get("run_seconds")))
                 break
             if time.time() > deadline:
-                log("  白泽任务 #%s 超时（当前状态 %s）" % (tid, status))
+                log("  白泽任务 #%s 硬超时（状态 %s，driver 计时 %ss）" % (tid, status, TASK_TIMEOUT))
+                # 收尾：给在途 worker 一点时间，再强制 pause，最后扫一次
+                time.sleep(GRACE_AFTER_TIMEOUT)
+                if scan_and_submit(token, tid, du, goal, submitted) == "hit":
+                    bz_pause(token, tid)
+                    return "hit"
+                bz_pause(token, tid)
                 break
-        # 三源提 flag
-        sources = []
-        sources.append(bz_req("GET", "/api/tasks/" + str(tid), None, token, raw=True))
-        sources.append(bz_req("GET", "/api/exploration/findings?task=%s&page=1&limit=200" % tid, None, token, raw=True))
-        sources.append(bz_req("GET", "/api/pentest-report?task=%s&format=md" % tid, None, token, raw=True))
-        flags = extract_flags(sources, [goal])
-        if not flags:
-            log("  未提取到候选 flag（白泽任务 %s）" % tid)
-            return "noflag"
-        log("  提取到 %d 个候选 flag：%s" % (len(flags), flags))
-        for f in flags:
-            try:
-                fr = q_submit(du, f)
-            except Exception as e:
-                log("  提交 %s 失败: %s" % (f, e))
-                continue
-            if fr.get("is_correct") == 1:
-                log("  ★命中 flag %s 得分 +%s" % (f, fr.get("score")))
-                return "hit"
-            log("  提交 %s 未命中（is_correct=%s notice=%s）" % (f, fr.get("is_correct"), fr.get("notice")))
-        return "miss"
+
+        # 终态兜底再扫一次（覆盖 done 瞬间才写 findings 的情况）
+        if scan_and_submit(token, tid, du, goal, submitted) == "hit":
+            return "hit"
+        return "miss" if submitted else "noflag"
     finally:
         if inst:
             try:
@@ -394,6 +490,11 @@ def main():
     args = set(sys.argv[1:])
     token = bz_login()
     log("白泽已认证")
+    # 启动即清理孤儿任务（昨天 #3009 堵队列的教训），--no-clean 可跳过
+    if "--no-clean" not in args:
+        n = bz_cleanup_orphans(token)
+        if n:
+            log("已清理 %d 个孤儿任务" % n)
     qs = q_questions()
     conts = q_containers()
     # 以「是否已解出」为准：flag_correct>0 才视为完成；未解出（含曾下发但失败/泄漏）都要补跑。
