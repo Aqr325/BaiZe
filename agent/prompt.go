@@ -2,15 +2,37 @@ package agent
 
 import (
 	"bytes"
+	"sync/atomic"
 	"text/template"
 	"time"
 )
 
-// PromptOverride, if set, returns the stored system-prompt template for an agent
-// key and whether one exists. The server wires it to the PG agent_prompts table.
-// When nil or no override exists, agents use their built-in default prompt — so
-// behavior is identical until a user edits a prompt in the UI.
-var PromptOverride func(agentKey string) (string, bool)
+// promptOverrideFunc is the hook shape wired by the server (PG agent_prompts): it
+// returns the stored system-prompt template for an agent key and whether one
+// exists. When nil or no override exists, agents use their built-in default
+// prompt — so behavior is identical until a user edits a prompt in the UI.
+type promptOverrideFunc = func(agentKey string) (string, bool)
+
+// promptOverride is the backing store for PromptOverride(). Atomic so engine
+// planner goroutines (reads) never race with server wiring / test seams (writes).
+var promptOverride atomic.Pointer[promptOverrideFunc]
+
+// PromptOverride returns the currently wired prompt hook, or nil if none is set.
+func PromptOverride() promptOverrideFunc {
+	if p := promptOverride.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetPromptOverride wires the prompt hook; nil clears it. Thread-safe.
+func SetPromptOverride(f promptOverrideFunc) {
+	if f == nil {
+		promptOverride.Store(nil)
+		return
+	}
+	promptOverride.Store(&f)
+}
 
 // OpsecEnabled is wired by the server to the persisted global setting. Keeping
 // the block here makes it a code-owned runtime tail: database-edited prompts
@@ -83,8 +105,8 @@ func nowStr() string { return time.Now().Format("2006-01-02 15:04:05 MST") }
 // 输出规约) AFTER this, so those can't be edited away via the DB body.
 func renderSystem(agentKey, def string, vars any) string {
 	tmpl := def
-	if PromptOverride != nil {
-		if t, ok := PromptOverride(agentKey); ok && t != "" {
+	if promptHook := PromptOverride(); promptHook != nil {
+		if t, ok := promptHook(agentKey); ok && t != "" {
 			tmpl = t
 		}
 	}

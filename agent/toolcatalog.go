@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -101,12 +102,34 @@ func BuiltinToolSeeds() []ToolSeed {
 	return out
 }
 
-// ToolResolve, if set, post-processes an agent's fully-assembled tool list against
-// the DB tools table: it drops tools not bound to this agent (or globally disabled)
-// and wraps the rest so the model sees the DB-overridden description/schema and
-// 缺省入参 get injected. Tools with no matching DB row (MCP/skill/host tools like
-// traffic) pass through untouched. nil = tools unchanged. Wired in server/assembly.go.
-var ToolResolve func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool
+// toolResolveFunc is the hook shape wired in server/assembly.go: it post-processes
+// an agent's fully-assembled tool list against the DB tools table — drops tools not
+// bound to this agent (or globally disabled) and wraps the rest so the model sees
+// the DB-overridden description/schema and 缺省入参 get injected. Tools with no
+// matching DB row (MCP/skill/host tools like traffic) pass through untouched.
+// nil = tools unchanged.
+type toolResolveFunc = func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool
+
+// toolResolve is the backing store for ToolResolve(). Atomic so engine planner
+// goroutines (reads) never race with server wiring / test seams (writes).
+var toolResolve atomic.Pointer[toolResolveFunc]
+
+// ToolResolve returns the currently wired resolve hook, or nil if none is set.
+func ToolResolve() toolResolveFunc {
+	if p := toolResolve.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetToolResolve wires the resolve hook; nil clears it. Thread-safe.
+func SetToolResolve(f toolResolveFunc) {
+	if f == nil {
+		toolResolve.Store(nil)
+		return
+	}
+	toolResolve.Store(&f)
+}
 
 // DecorateTool wraps t so Description()/InputSchema() report the DB overrides and
 // Call() injects scalar parameter defaults (from schema's "default" props) whenever
