@@ -102,7 +102,7 @@ func (d DeployResult) AccessAddr() string {
 		return d.Domain
 	}
 	if d.IP != "" && d.Port > 0 {
-		return d.IP + ":" + strconv.Itoa(d.Port)
+		return d.IP + ":" + strconv.Itoa(int(d.Port))
 	}
 	return ""
 }

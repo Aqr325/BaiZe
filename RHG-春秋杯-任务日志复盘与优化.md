@@ -80,13 +80,25 @@
 - 新增 `flexInt` 类型，实现 `UnmarshalJSON`，兼容数字 / 数字字符串 / null / 空字符串 / 非数字归零。
 - 将 `DeployResult`、`StatusResult`、`ContainerResult` 中所有平台响应整数字段改为 `flexInt`。
 - 新增 `arena/flexint_test.go`（3 个测试函数，覆盖字符串化 docker_type、完整 deploy 响应、containers 列表）。
-- ⚠️ **当前环境 Go 工具链不可用，无法重编译验证**。下次有 Go 环境的机器上先跑 `go test ./arena/` 再构建。
+
+**编译验证（2026-12-21 完成）**：便携版 Go 1.27.4 拉到 `_gotoolchain/`，全量验证通过：
+
+| 验证项 | 结果 |
+|---|---|
+| `go test ./arena/` | ✅ 全绿（flexInt 3 测试全过） |
+| `go test ./cmd/arena/` | ✅ 全绿 |
+| `go build ./...` | ✅ 零错误 |
+| `go build -o arena-verify.exe ./cmd/arena/` | ✅ 11MB 二进制产出 |
+| `go test ./...` | ⚠️ 仅 `sandbox` 包失败，根因是 Windows 不支持 `net.Listen("unix",...)`（`bind: invalid argument`），与本次改动无关；其余 15 包全绿 |
+
+- 编译过程中发现并修复一处真实类型不匹配：`types.go:105` 的 `strconv.Itoa(d.Port)` 传了 `flexInt`（Itoa 需 int），已改为 `strconv.Itoa(int(d.Port))`。这正是无工具链时人工核对漏掉的点——**有工具链验证的价值就在这里**。
+- 便携版 Go 保留在 `_gotoolchain/`，下次编译直接用 `export GOROOT=.../_gotoolchain/go; export PATH=$GOROOT/bin:$PATH`。
 
 ---
 
 ## 三、下次比赛的操作建议
 
-1. **优先用 `rhg_drive.py`，不要用 arena 二进制**——除非 Go 工具链恢复且重编译验证过 flexInt 修复。
+1. **arena 二进制已重编译验证通过**（flexInt 修复已编译），可以用；`rhg_drive.py` 仍是更稳的选择（周期性抢答 + 硬超时 + 孤儿清理都是 arena 没有的）。
 2. **单题超时 30min 是校准值**：天节星 35min、天京星 29min 都贴着 40min 窗口；但 30min 会误杀天节星型难题。建议按难度分档：d1/d2 用 30min，d3 用 45min。
 3. **开跑前确认白泽队列干净**：`GET /api/tasks` 看 running/queued 是否为 0；`rhg_drive.py` 已自动清理，但 arena 没有。
 4. **监控「获取任务靶场列表」频率**：若某题下发后连续多次列表查询却无「查询靶场状态」，立即判定实例解析失败，手动关闭该实例释放配额——这是天阁星事故的最早信号。
