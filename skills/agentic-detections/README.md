@@ -149,7 +149,7 @@ The ARTEX folder also carries behavior hunts that apply to every framework: user
 | [`waf/`](waf) | Cloudflare, AWS WAF and Azure WAF rules built from [`waf/signatures.yaml`](waf/signatures.yaml) and the CSV. The [README](waf/README.md) covers when a WAF helps and how to deploy |
 | [`exposure/`](exposure) | Addresses where one of these consoles answers on the internet, with the fingerprint that found each one. A record of what is exposed, kept out of the feeds above. `tools/exposure_snapshot.py` rebuilds it |
 | [`tools/`](tools) | Feed builder, WAF builder, release file builder, Sigma converter and validator |
-| [`docs/`](docs) | [Adding a framework](docs/adding-a-framework.md) |
+| [`docs/`](docs) | [Adding a framework](docs/adding-a-framework.md); [Host provenance forensics](docs/host-provenance-forensics.md) — Linux audit / Windows ETW / CDM graph forensics with the DUPIN (USENIX Security 2026) toolkit |
 
 Each framework folder also has a Zeek intel file and Suricata address rules, generated from the same CSV.
 

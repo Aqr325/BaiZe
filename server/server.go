@@ -975,10 +975,12 @@ func (s *Server) Handler() http.Handler {
 
 	// Guard 观测出口（内存通道，走默认 JWT 鉴权，重启即清空）：
 	// - dataflow/recent：ASI06 外部数据隔离·跨调用数据流命中；
-	// - intent-drift/recent：意图漂移（模型调用不存在工具）命中。
+	// - intent-drift/recent：意图漂移（模型调用不存在工具）命中；
+	// - cases/recent：上述两条按 run 聚合、风险分降序的案件视图（DUPIN 借鉴）。
 	// 数据由 agent 运行时按 run（RunInfo）隔离 ledger 维护，只读查询。
 	mux.HandleFunc("GET /api/guard/dataflow/recent", s.dataFlowRecent)
 	mux.HandleFunc("GET /api/guard/intent-drift/recent", s.intentDriftRecent)
+	mux.HandleFunc("GET /api/guard/cases/recent", s.guardCasesRecent)
 
 	// 页面一键更新。走的是默认的 JWT 鉴权（auth.go 只放行 /api/auth/* 和
 	// /api/health），所以这几个改动程序自身的接口天然需要登录。

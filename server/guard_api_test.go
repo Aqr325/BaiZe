@@ -90,6 +90,7 @@ func TestGuardAPI_BadLimit(t *testing.T) {
 		{"/api/guard/dataflow/recent?limit=0", (&Server{}).dataFlowRecent},
 		{"/api/guard/dataflow/recent?limit=-3", (&Server{}).dataFlowRecent},
 		{"/api/guard/intent-drift/recent?limit=xyz", (&Server{}).intentDriftRecent},
+		{"/api/guard/cases/recent?limit=abc", (&Server{}).guardCasesRecent},
 	}
 	for _, c := range cases {
 		w := guardAPIReq(t, c.fn, c.path)
@@ -97,4 +98,42 @@ func TestGuardAPI_BadLimit(t *testing.T) {
 			t.Fatalf("%s 非法 limit 应 400, got %d: %s", c.path, w.Code, w.Body.String())
 		}
 	}
+}
+
+// decodeCases 解析 {"cases":[...]}，返回 cases 数组。
+func decodeCases(t *testing.T, body []byte) []any {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatalf("响应非合法 JSON: %v", err)
+	}
+	raw, ok := m["cases"]
+	if !ok {
+		t.Fatalf("响应缺少 cases 字段: %s", body)
+	}
+	var arr []any
+	if err := json.Unmarshal(raw, &arr); err != nil {
+		t.Fatalf("cases 非数组: %v", err)
+	}
+	return arr
+}
+
+func TestGuardAPI_CasesRecentEmpty(t *testing.T) {
+	w := guardAPIReq(t, (&Server{}).guardCasesRecent, "/api/guard/cases/recent")
+	if w.Code != http.StatusOK {
+		t.Fatalf("期望 200, got %d: %s", w.Code, w.Body.String())
+	}
+	cases := decodeCases(t, w.Body.Bytes())
+	if len(cases) != 0 {
+		t.Fatalf("空 ledger 应返回空案件数组, got %d 条", len(cases))
+	}
+}
+
+func TestGuardAPI_CasesRecentLimitCap(t *testing.T) {
+	// 超过上限 64 -> 截断而非报错。
+	w := guardAPIReq(t, (&Server{}).guardCasesRecent, "/api/guard/cases/recent?limit=9999")
+	if w.Code != http.StatusOK {
+		t.Fatalf("上限截断应 200, got %d", w.Code)
+	}
+	_ = decodeCases(t, w.Body.Bytes())
 }

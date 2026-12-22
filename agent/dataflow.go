@@ -162,9 +162,20 @@ func sampledShingles(text string) map[string]struct{} {
 //     span 的 shingle 集中 → 复制了一段正文/命令。
 //
 // 返回 (命中片段, true) 或 ("", false)。两级都是确定性纯函数，可单测。
+// 真正的最小命中数走 taintOverlapWithMinHits，便于阈值敏感性自检扫阈值网格。
 func taintOverlap(arg string, s *taintSpan) (string, bool) {
+	return taintOverlapWithMinHits(arg, s, minShingleHits)
+}
+
+// taintOverlapWithMinHits 是 taintOverlap 的可注入阈值版本：minHits 为触发
+// verbatim 判定所需的不同 16-rune 窗口数（≤0 视为 1）。marker 命中与阈值无关，
+// 始终优先返回。抽出来是为了阈值敏感性自检能扫真实判定逻辑而非模拟副本。
+func taintOverlapWithMinHits(arg string, s *taintSpan, minHits int) (string, bool) {
 	if arg == "" || s.Text == "" {
 		return "", false
+	}
+	if minHits < 1 {
+		minHits = 1
 	}
 	for _, m := range s.markers {
 		if strings.Contains(arg, m) {
@@ -183,7 +194,7 @@ func taintOverlap(arg string, s *taintSpan) (string, bool) {
 			seen[sh] = struct{}{}
 			if _, ok := s.shingles[sh]; ok {
 				hits++
-				if hits >= minShingleHits {
+				if hits >= minHits {
 					return sh, true
 				}
 			}

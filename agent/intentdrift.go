@@ -57,6 +57,15 @@ const (
 	driftRepeatAlert = 3   // 同 run 内同一 unknown 名出现 ≥3 次 → 顽固意图漂移
 )
 
+// driftIsPersistent 把"顽固漂移"判定抽成可注入阈值的纯函数，供阈值敏感性
+// 自检扫真实逻辑。threshold ≤0 视为 1（出现即算）。
+func driftIsPersistent(count, threshold int) bool {
+	if threshold < 1 {
+		threshold = 1
+	}
+	return count >= threshold
+}
+
 var (
 	idMu     sync.Mutex
 	idLedger = map[string]*intentLedger{}
@@ -126,7 +135,7 @@ func recordIntentDrift(ctx context.Context, known map[string]bool, name, argPrev
 		Count:  cnt,
 		RunKey: key,
 		At:     time.Now().Format(time.RFC3339),
-		Alert:  cnt >= driftRepeatAlert,
+		Alert:  driftIsPersistent(cnt, driftRepeatAlert),
 	}
 	l.next++
 	l.hits = append(l.hits, hit)

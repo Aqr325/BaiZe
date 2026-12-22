@@ -78,3 +78,6 @@ OOB 测试域查询（interactsh/Burp Collaborator/dnslog.cn）。
 2. 蓝队检测：按目标环境（Sentinel/Suricata/Zeek/YARA）选对应格式，`Read` 规则内容后交给分析引擎或人工落地。
 3. 白泽自身：本库的 artex 规则可检测 ARTEX 家族部署——白泽是 ARTEX fork，保留登录名 `ARTEX`、MCP `clientInfo{"name":"artex"}`、工具函数名（record_fact/list_findings/insert_assets 等）、默认 `:8787`、`/api/health` 豁免、CORS `*` 分支。评估自身暴露面时以 `frameworks/artex/source-code-signals.md` 为基准。
 4. 规则是实验性的：无规则经过捕获的入侵实测，落地前先跑在自己的数据上。
+5. 主机侧取证（网络规则之外）：`Read <${SKILL_DIR}>/docs/host-provenance-forensics.md`
+   —— Linux audit / Windows ETW / CDM 溯源图方法，配合 DUPIN（USENIX Security 2026）
+   工具包从审计日志还原 agentic 入侵链。用于自己主机的防守取证，不是攻击能力。

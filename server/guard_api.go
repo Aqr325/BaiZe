@@ -59,3 +59,20 @@ func (s *Server) intentDriftRecent(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hits": hits})
 }
+
+// guardCasesRecent 返回按 run 聚合、风险分降序的观测案件（案件化的命中视图）。
+// 借鉴 DUPIN（USENIX Security 2026）：散点命中按证据子图聚合、稠密优先，
+// 避免真信号被误报淹没。分数由确定性纯函数给出，逐条 rationale 可复盘。
+// GET /api/guard/cases/recent?limit=N  （默认 50，上限 64）
+func (s *Server) guardCasesRecent(w http.ResponseWriter, r *http.Request) {
+	limit, ok := guardLimitParam(r, 50, 64)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "limit 必须为正整数"})
+		return
+	}
+	cases := agent.GuardCases(limit)
+	if cases == nil {
+		cases = []agent.GuardCase{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cases": cases})
+}
