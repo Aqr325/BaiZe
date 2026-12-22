@@ -7,6 +7,7 @@
   "license": "AGPL-3.0",
   "scripts": {
     "start": "electron .",
+    "test": "node --test startup-utils.test.js",
     "dist:win": "electron-builder --win portable --x64",
     "dist:linux": "electron-builder --linux AppImage deb --x64",
     "dist": "electron-builder"
@@ -20,6 +21,7 @@
     "productName": "Baize",
     "files": [
       "main.js",
+      "startup-utils.js",
       "package.json"
     ],
     "win": {
