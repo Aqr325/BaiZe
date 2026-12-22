@@ -382,9 +382,9 @@ func seedPrompts(pg *db.DB) {
 // flag and, if kept, wrapped so the model sees the DB-overridden description/schema
 // and缺省入参 get injected. MCP/skill/host tools have no row and pass through.
 func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
-	agent.FindingTrafficBindingEnabled = func() bool { return pg.GetBool(settingAgentTrafficBinding, false) }
-	agent.IntelligenceEnabled = func() bool { return pg.GetBool(db.SettingTaskIntelligence, false) }
-	agent.IntelligenceRecord = func(ctx context.Context, taskID, nodeID int64, worker string, input db.IntelligenceInput) (int64, error) {
+	agent.SetFindingTrafficBindingEnabled(func() bool { return pg.GetBool(settingAgentTrafficBinding, false) })
+	agent.SetIntelligenceEnabled(func() bool { return pg.GetBool(db.SettingTaskIntelligence, false) })
+	agent.SetIntelligenceRecord(func(ctx context.Context, taskID, nodeID int64, worker string, input db.IntelligenceInput) (int64, error) {
 		if !pg.GetBool(db.SettingTaskIntelligence, false) {
 			return 0, fmt.Errorf("任务情报自动记录已关闭")
 		}
@@ -395,12 +395,12 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		if item.Kind == "credential" {
 			// The durable database row is the source of truth; this wake-up only
 			// reduces latency. The recovery ticker handles missed notifications.
-			if agent.CredentialRecorded != nil {
-				agent.CredentialRecorded()
+			if cb := agent.CredentialRecorded(); cb != nil {
+				cb()
 			}
 		}
 		return item.ID, nil
-	}
+	})
 	// Seed the built-in domain tools (first-insert only; DO NOTHING preserves edits).
 	// No startup prune: rows we didn't seed are left alone so future user-defined
 	// custom tools (system=false, added via the UI) survive restarts.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
@@ -13,10 +14,29 @@ import (
 // UntrustedMarkingEnabled is wired by the server to the persisted global
 // setting. When nil or false, external-content results pass through untouched
 // (legacy behavior). Nil-safe so unit tests and non-server hosts need no setup.
-var UntrustedMarkingEnabled func() bool
+// server 接线 + 泄漏 engine worker 并发读 → atomic.Pointer 支撑的 getter/setter。
+var untrustedMarkingEnabledPtr atomic.Pointer[func() bool]
+
+// UntrustedMarkingEnabled returns the currently wired hook, or nil if none.
+func UntrustedMarkingEnabled() func() bool {
+	if p := untrustedMarkingEnabledPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetUntrustedMarkingEnabled wires the hook; nil clears it. Thread-safe.
+func SetUntrustedMarkingEnabled(f func() bool) {
+	if f == nil {
+		untrustedMarkingEnabledPtr.Store(nil)
+		return
+	}
+	untrustedMarkingEnabledPtr.Store(&f)
+}
 
 func untrustedOn() bool {
-	return UntrustedMarkingEnabled != nil && UntrustedMarkingEnabled()
+	f := UntrustedMarkingEnabled()
+	return f != nil && f()
 }
 
 // untrustedPromptBlock is a code-owned system-prompt tail: a DB-edited prompt

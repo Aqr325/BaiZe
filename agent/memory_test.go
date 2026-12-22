@@ -10,9 +10,9 @@ import (
 
 func withMemoryBlock(t *testing.T, fn func(taskID int64) string) {
 	t.Helper()
-	old := MemoryBlock
-	MemoryBlock = fn
-	t.Cleanup(func() { MemoryBlock = old })
+	old := MemoryBlock()
+	SetMemoryBlock(fn)
+	t.Cleanup(func() { SetMemoryBlock(old) })
 }
 
 func TestFormatMemoryBlockEmpty(t *testing.T) {
@@ -150,9 +150,9 @@ func TestRenderSystemMemoryIsNotTemplated(t *testing.T) {
 // 记忆块要排在 OPSEC 之前：安全约束必须落在提示词最末。
 func TestRenderSystemMemoryBeforeOpsec(t *testing.T) {
 	withMemoryBlock(t, func(int64) string { return "【记忆】M" })
-	prev := OpsecEnabled
-	OpsecEnabled = func() bool { return true }
-	defer func() { OpsecEnabled = prev }()
+	prev := OpsecEnabled()
+	SetOpsecEnabled(func() bool { return true })
+	defer func() { SetOpsecEnabled(prev) }()
 
 	got := renderSystem("planner", "正文", PlannerVars{TaskID: 1})
 	if !strings.Contains(got, "OPSEC") {

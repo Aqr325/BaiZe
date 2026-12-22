@@ -2,6 +2,7 @@ package agent
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/Autumn-27/norma/harness"
 )
@@ -16,12 +17,47 @@ import (
 // WrapupOverride, if set, returns the stored wrap-up prompt for an agent key and
 // whether a non-empty one exists. Wired by the server to the agents table (like
 // PromptOverride for system prompts). nil / empty → the built-in default is used.
-var WrapupOverride func(agentKey string) (string, bool)
+// server 接线 + 泄漏 engine worker 并发读 → atomic.Pointer 支撑的 getter/setter。
+var wrapupOverridePtr atomic.Pointer[func(agentKey string) (string, bool)]
+
+// WrapupOverride returns the wired override, or nil if none.
+func WrapupOverride() func(agentKey string) (string, bool) {
+	if p := wrapupOverridePtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetWrapupOverride wires the override; nil clears it. Thread-safe.
+func SetWrapupOverride(f func(agentKey string) (string, bool)) {
+	if f == nil {
+		wrapupOverridePtr.Store(nil)
+		return
+	}
+	wrapupOverridePtr.Store(&f)
+}
 
 // WrapupMaxTurnsOverride, if set, returns the admin-configured turn budget for the
 // wrap-up phase of an agent and whether a positive one exists. Wired to the agents
 // table. nil / ≤0 → the built-in per-agent default (wrapupTurnDefaults) is used.
-var WrapupMaxTurnsOverride func(agentKey string) (int, bool)
+var wrapupMaxTurnsOverridePtr atomic.Pointer[func(agentKey string) (int, bool)]
+
+// WrapupMaxTurnsOverride returns the wired turn-budget override, or nil if none.
+func WrapupMaxTurnsOverride() func(agentKey string) (int, bool) {
+	if p := wrapupMaxTurnsOverridePtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetWrapupMaxTurnsOverride wires the turn-budget override; nil clears it.
+func SetWrapupMaxTurnsOverride(f func(agentKey string) (int, bool)) {
+	if f == nil {
+		wrapupMaxTurnsOverridePtr.Store(nil)
+		return
+	}
+	wrapupMaxTurnsOverridePtr.Store(&f)
+}
 
 // 内置默认收尾提示词,按 agent key 索引。worker 复用历史上硬编码的 settleWrapUpPrompt
 // (定义在 worker.go),planner/mainagent 各有一版;未命中的(自定义 agent)走通用兜底。
@@ -68,8 +104,8 @@ func WrapupTurnsDefault(agentKey string) int {
 // resolveWrapup returns the effective wrap-up prompt: the DB override (if set and
 // non-empty) over the built-in default.
 func resolveWrapup(agentKey string) string {
-	if WrapupOverride != nil {
-		if t, ok := WrapupOverride(agentKey); ok && strings.TrimSpace(t) != "" {
+	if o := WrapupOverride(); o != nil {
+		if t, ok := o(agentKey); ok && strings.TrimSpace(t) != "" {
 			return t
 		}
 	}
@@ -79,8 +115,8 @@ func resolveWrapup(agentKey string) string {
 // resolveWrapupTurns returns the effective wrap-up turn budget: a positive DB
 // override over the built-in per-agent default.
 func resolveWrapupTurns(agentKey string) int {
-	if WrapupMaxTurnsOverride != nil {
-		if v, ok := WrapupMaxTurnsOverride(agentKey); ok && v > 0 {
+	if o := WrapupMaxTurnsOverride(); o != nil {
+		if v, ok := o(agentKey); ok && v > 0 {
 			return v
 		}
 	}
@@ -107,10 +143,45 @@ func wrapupSettlement(agentKey string, disabledTools []string) *harness.Settleme
 
 // WrapupTaskTimeoutOverride / …TurnsOverride：任务超时收尾词与轮数的 DB 覆盖
 // （wire 到 agents.task_timeout_wrapup_prompt / _max_turns，仅 worker/planner）。
+// 同为 server 接线 + 泄漏 worker 并发读 → atomic.Pointer 支撑的 getter/setter。
 var (
-	WrapupTaskTimeoutOverride      func(agentKey string) (string, bool)
-	WrapupTaskTimeoutTurnsOverride func(agentKey string) (int, bool)
+	wrapupTaskTimeoutOverridePtr      atomic.Pointer[func(agentKey string) (string, bool)]
+	wrapupTaskTimeoutTurnsOverridePtr atomic.Pointer[func(agentKey string) (int, bool)]
 )
+
+// WrapupTaskTimeoutOverride returns the wired task-timeout prompt override, or nil.
+func WrapupTaskTimeoutOverride() func(agentKey string) (string, bool) {
+	if p := wrapupTaskTimeoutOverridePtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetWrapupTaskTimeoutOverride wires the task-timeout prompt override; nil clears it.
+func SetWrapupTaskTimeoutOverride(f func(agentKey string) (string, bool)) {
+	if f == nil {
+		wrapupTaskTimeoutOverridePtr.Store(nil)
+		return
+	}
+	wrapupTaskTimeoutOverridePtr.Store(&f)
+}
+
+// WrapupTaskTimeoutTurnsOverride returns the wired task-timeout turns override, or nil.
+func WrapupTaskTimeoutTurnsOverride() func(agentKey string) (int, bool) {
+	if p := wrapupTaskTimeoutTurnsOverridePtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetWrapupTaskTimeoutTurnsOverride wires the task-timeout turns override; nil clears it.
+func SetWrapupTaskTimeoutTurnsOverride(f func(agentKey string) (int, bool)) {
+	if f == nil {
+		wrapupTaskTimeoutTurnsOverridePtr.Store(nil)
+		return
+	}
+	wrapupTaskTimeoutTurnsOverridePtr.Store(&f)
+}
 
 var taskTimeoutWrapupDefaults = map[string]string{
 	"worker":  workerTaskTimeoutDefault,
@@ -129,8 +200,8 @@ func TaskTimeoutWrapupDefault(agentKey string) string {
 // resolveTaskTimeoutWrapup：DB 覆盖(非空) > 内置默认。空串表示该 agent 无任务超时词
 // （非 worker/planner），此时调用方应回退 per-run 词。
 func resolveTaskTimeoutWrapup(agentKey string) string {
-	if WrapupTaskTimeoutOverride != nil {
-		if t, ok := WrapupTaskTimeoutOverride(agentKey); ok && strings.TrimSpace(t) != "" {
+	if o := WrapupTaskTimeoutOverride(); o != nil {
+		if t, ok := o(agentKey); ok && strings.TrimSpace(t) != "" {
 			return t
 		}
 	}
@@ -138,8 +209,8 @@ func resolveTaskTimeoutWrapup(agentKey string) string {
 }
 
 func resolveTaskTimeoutTurns(agentKey string) int {
-	if WrapupTaskTimeoutTurnsOverride != nil {
-		if v, ok := WrapupTaskTimeoutTurnsOverride(agentKey); ok && v > 0 {
+	if o := WrapupTaskTimeoutTurnsOverride(); o != nil {
+		if v, ok := o(agentKey); ok && v > 0 {
 			return v
 		}
 	}

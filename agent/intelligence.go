@@ -4,17 +4,74 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
 // Missing host/setting means off. Rechecked on every write for running sessions.
-var IntelligenceEnabled func() bool
-var IntelligenceRecord func(context.Context, int64, int64, string, db.IntelligenceInput) (int64, error)
-var CredentialRecorded func()
+// 三个全局都是 server 接线 + 泄漏 engine worker 并发读 → atomic.Pointer 支撑的
+// getter/setter（同 ToolAugment/ToolResolve/PromptOverride 的修法）。
+var intelligenceEnabledPtr atomic.Pointer[func() bool]
+var intelligenceRecordPtr atomic.Pointer[func(context.Context, int64, int64, string, db.IntelligenceInput) (int64, error)]
+var credentialRecordedPtr atomic.Pointer[func()]
 
-func intelligenceEnabled() bool { return IntelligenceEnabled != nil && IntelligenceEnabled() }
+// IntelligenceEnabled returns the currently wired hook, or nil if none.
+func IntelligenceEnabled() func() bool {
+	if p := intelligenceEnabledPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetIntelligenceEnabled wires the hook; nil clears it. Thread-safe.
+func SetIntelligenceEnabled(f func() bool) {
+	if f == nil {
+		intelligenceEnabledPtr.Store(nil)
+		return
+	}
+	intelligenceEnabledPtr.Store(&f)
+}
+
+// IntelligenceRecord returns the currently wired record hook, or nil if none.
+func IntelligenceRecord() func(context.Context, int64, int64, string, db.IntelligenceInput) (int64, error) {
+	if p := intelligenceRecordPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetIntelligenceRecord wires the record hook; nil clears it. Thread-safe.
+func SetIntelligenceRecord(f func(context.Context, int64, int64, string, db.IntelligenceInput) (int64, error)) {
+	if f == nil {
+		intelligenceRecordPtr.Store(nil)
+		return
+	}
+	intelligenceRecordPtr.Store(&f)
+}
+
+// CredentialRecorded returns the currently wired credential callback, or nil.
+func CredentialRecorded() func() {
+	if p := credentialRecordedPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetCredentialRecorded wires the credential callback; nil clears it. Thread-safe.
+func SetCredentialRecorded(f func()) {
+	if f == nil {
+		credentialRecordedPtr.Store(nil)
+		return
+	}
+	credentialRecordedPtr.Store(&f)
+}
+
+func intelligenceEnabled() bool {
+	f := IntelligenceEnabled()
+	return f != nil && f()
+}
 func intelligenceSchema() map[string]any {
 	return obj(map[string]any{
 		"kind":       map[string]any{"type": "string", "enum": []string{"credential", "lead", "sensitive_data"}},
@@ -27,7 +84,7 @@ func intelligenceSchema() map[string]any {
 	}, "kind", "title", "content", "evidence", "confidence")
 }
 func (t *ToolSet) saveIntelligence(ctx context.Context, nodeID int64, in db.IntelligenceInput) (int64, error) {
-	if !intelligenceEnabled() || IntelligenceRecord == nil {
+	if !intelligenceEnabled() || IntelligenceRecord() == nil {
 		return 0, fmt.Errorf("任务情报自动记录已关闭")
 	}
 	taskID := t.taskID
@@ -43,7 +100,7 @@ func (t *ToolSet) saveIntelligence(ctx context.Context, nodeID int64, in db.Inte
 	if nodeID <= 0 {
 		nodeID = RunInfoFrom(ctx).IntentID
 	}
-	id, err := IntelligenceRecord(ctx, taskID, nodeID, t.worker, in)
+	id, err := IntelligenceRecord()(ctx, taskID, nodeID, t.worker, in)
 	if err == nil {
 		t.writes.Intelligence++
 	}

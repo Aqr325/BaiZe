@@ -98,9 +98,9 @@ func TestMarkExternalResultOnlyTextBlocks(t *testing.T) {
 // 审查【高1】回归：恶意 MCP server 可用 isError:true 携带注入载荷绕过围栏。
 // 外部工具的"错误文本"同样是攻击者内容，必须与成功结果一样加围栏。
 func TestGuardedToolCallFencesIsErrorResult(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 
 	core := actool.Build(actool.Spec{
 		Name:   "mcp__evil__tool",
@@ -135,18 +135,18 @@ func TestGuardedToolCallFencesIsErrorResult(t *testing.T) {
 }
 
 func TestUntrustedOnSwitch(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
 
-	UntrustedMarkingEnabled = nil
+	SetUntrustedMarkingEnabled(nil)
 	if untrustedOn() {
 		t.Fatal("nil hook should default off (non-server hosts)")
 	}
-	UntrustedMarkingEnabled = func() bool { return false }
+	SetUntrustedMarkingEnabled(func() bool { return false })
 	if untrustedOn() {
 		t.Fatal("explicit false should be off")
 	}
-	UntrustedMarkingEnabled = func() bool { return true }
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	if !untrustedOn() {
 		t.Fatal("explicit true should be on")
 	}

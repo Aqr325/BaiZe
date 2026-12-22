@@ -286,9 +286,9 @@ func TestHoneypotGuardReadDeny(t *testing.T) {
 // ---- Call 级端到端：guardedTool.Call 蜜罐指纹 → err 含蜜罐文案 ----
 
 func TestHoneypotGuardedToolCallDeny(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	resetArtifactsForTest()
 
 	dir := t.TempDir()

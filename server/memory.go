@@ -25,7 +25,7 @@ const memoryPromptMax = 4000
 // from server.New's m.pg block. With no memories (or the toggle off), the hook
 // returns "" and agents' prompts are byte-identical to before.
 func (s *Server) wireMemoryHooks() {
-	agent.MemoryBlock = func(taskID int64) string {
+	agent.SetMemoryBlock(func(taskID int64) string {
 		if !s.m.pg.GetBool(settingMemoryEnabled, true) {
 			return ""
 		}
@@ -52,7 +52,7 @@ func (s *Server) wireMemoryHooks() {
 		// 被注入过系统提示词的记忆就是「被用过」：记一次强化，后续打分略上浮。
 		_, _ = ms.Touch(context.Background(), ids)
 		return agent.FormatMemoryBlock(entries, memoryPromptMax)
-	}
+	})
 }
 
 // memoryStore returns the memory store, or nil when PG is unavailable.

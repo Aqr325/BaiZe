@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // MemoryBlock，若已接线，返回某任务可见的【已沉淀记忆】文本块（已格式化好的
@@ -19,14 +20,33 @@ import (
 // 注意：返回值是【纯文本】，不参与 Go 模板渲染。记忆正文里可能出现 {{ }} 之类
 // 字符（比如 agent 记了一条 WAF 规则），若在模板阶段注入会被当占位符解析而炸掉
 // 整份提示词。
-var MemoryBlock func(taskID int64) string
+// server 接线 + 泄漏 engine worker 并发读 → atomic.Pointer 支撑的 getter/setter。
+var memoryBlockPtr atomic.Pointer[func(int64) string]
+
+// MemoryBlock returns the currently wired hook, or nil if none.
+func MemoryBlock() func(int64) string {
+	if p := memoryBlockPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetMemoryBlock wires the hook; nil clears it. Thread-safe.
+func SetMemoryBlock(f func(int64) string) {
+	if f == nil {
+		memoryBlockPtr.Store(nil)
+		return
+	}
+	memoryBlockPtr.Store(&f)
+}
 
 // memoryTail 取当前 run 的记忆块；空串 = 本次不注入。
 func memoryTail(taskID int64) string {
-	if MemoryBlock == nil {
+	f := MemoryBlock()
+	if f == nil {
 		return ""
 	}
-	return strings.TrimSpace(MemoryBlock(taskID))
+	return strings.TrimSpace(f(taskID))
 }
 
 // promptTaskID 从提示词变量里取出本次 run 的任务 id。未实现接口的变量（如平台级

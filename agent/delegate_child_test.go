@@ -51,17 +51,21 @@ func (p *delegateProvider) Stream(_ context.Context, _ llm.CompletionRequest) it
 // asserting it reaches "completed" and publishes delta/tool events.
 func TestRunSubagentTurnRunsEndToEnd(t *testing.T) {
 	// Save + restore the globals RunSubagentTurn reads.
-	savedProv, savedStore, savedDir, savedProxy := ChildProviderFor, ChildStore, ChildWorkDir, ChildProxy
+	savedProv, savedStore := ChildProviderFor(), ChildStore()
+	savedDir, savedProxy := ChildWorkDir(), ChildProxy()
 	defer func() {
-		ChildProviderFor, ChildStore, ChildWorkDir, ChildProxy = savedProv, savedStore, savedDir, savedProxy
+		SetChildProviderFor(savedProv)
+		SetChildStore(savedStore)
+		SetChildWorkDir(savedDir)
+		SetChildProxy(savedProxy)
 	}()
 
-	ChildProviderFor = func(cfg delegation.ChildConfig) (llm.Provider, error) {
+	SetChildProviderFor(func(cfg delegation.ChildConfig) (llm.Provider, error) {
 		return &delegateProvider{autoTitleProvider: autoTitleProvider{reply: "子代理完成：已产出具体结果。"}}, nil
-	}
-	ChildStore = func() *db.ExplorationStore { return nil }
-	ChildWorkDir = t.TempDir()
-	ChildProxy = func() (string, string) { return "", "" }
+	})
+	SetChildStore(func() *db.ExplorationStore { return nil })
+	SetChildWorkDir(t.TempDir())
+	SetChildProxy(func() (string, string) { return "", "" })
 
 	var events []delegation.EventKind
 	emit := func(kind delegation.EventKind, payload map[string]any) {
@@ -83,7 +87,7 @@ func TestRunSubagentTurnRunsEndToEnd(t *testing.T) {
 		t.Fatalf("summary empty; child produced no text")
 	}
 	// The child working directory must exist under ChildWorkDir/subagents/<id>.
-	subDir := filepath.Join(ChildWorkDir, "subagents", "test-sub-1")
+	subDir := filepath.Join(ChildWorkDir(), "subagents", "test-sub-1")
 	if _, err := os.Stat(subDir); err != nil {
 		t.Fatalf("subagent working dir not created: %v", err)
 	}

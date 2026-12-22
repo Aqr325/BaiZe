@@ -9,10 +9,11 @@ import (
 )
 
 func TestIntelligenceGateRemovesTokenOverheadAndRejectsLiveWrites(t *testing.T) {
-	oldEnabled, oldRecord := IntelligenceEnabled, IntelligenceRecord
+	oldEnabled, oldRecord := IntelligenceEnabled(), IntelligenceRecord()
 	oldResolve, oldAugment := ToolResolve(), ToolAugment()
 	defer func() {
-		IntelligenceEnabled, IntelligenceRecord = oldEnabled, oldRecord
+		SetIntelligenceEnabled(oldEnabled)
+		SetIntelligenceRecord(oldRecord)
 		SetToolResolve(oldResolve)
 		SetToolAugment(oldAugment)
 	}()
@@ -20,14 +21,14 @@ func TestIntelligenceGateRemovesTokenOverheadAndRejectsLiveWrites(t *testing.T) 
 	SetToolAugment(nil)
 	enabled := false
 	calls := 0
-	IntelligenceEnabled = func() bool { return enabled }
-	IntelligenceRecord = func(_ context.Context, taskID, nodeID int64, worker string, in db.IntelligenceInput) (int64, error) {
+	SetIntelligenceEnabled(func() bool { return enabled })
+	SetIntelligenceRecord(func(_ context.Context, taskID, nodeID int64, worker string, in db.IntelligenceInput) (int64, error) {
 		calls++
 		if taskID != 42 || nodeID != 7 || worker != "qa" {
 			t.Fatalf("bad attribution: %d %d %s", taskID, nodeID, worker)
 		}
 		return 123, nil
-	}
+	})
 	ts := NewToolSet(nil, "qa")
 	ts.SetTaskID(42)
 	ts.SetOwnerNode(7)
@@ -100,16 +101,16 @@ func TestIntelligenceAssetAndFactWriteback(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts.SetOwnerNode(node)
-	oldEnabled, oldRecord := IntelligenceEnabled, IntelligenceRecord
-	defer func() { IntelligenceEnabled, IntelligenceRecord = oldEnabled, oldRecord }()
-	IntelligenceEnabled = func() bool { return true }
-	IntelligenceRecord = func(ctx context.Context, tid, nid int64, w string, in db.IntelligenceInput) (int64, error) {
+	oldEnabled, oldRecord := IntelligenceEnabled(), IntelligenceRecord()
+	defer func() { SetIntelligenceEnabled(oldEnabled); SetIntelligenceRecord(oldRecord) }()
+	SetIntelligenceEnabled(func() bool { return true })
+	SetIntelligenceRecord(func(ctx context.Context, tid, nid int64, w string, in db.IntelligenceInput) (int64, error) {
 		item, err := d.RecordIntelligence(ctx, tid, nid, w, in)
 		if err != nil {
 			return 0, err
 		}
 		return item.ID, nil
-	}
+	})
 	defer d.Exec(`DELETE FROM assets WHERE domain='intelligence-tool.example' OR root_domain='intelligence-tool.example'`)
 	result := callInsertAssets(t, ts, map[string]any{"assets": []any{map[string]any{"type": "service", "url": "https://intelligence-tool.example", "auth": []any{map[string]any{"username": "qa", "password": "fixture"}}}}})
 	if errs, ok := result["errors"].([]any); ok && len(errs) > 0 {

@@ -58,9 +58,9 @@ func TestGuardPanicConvertsPanicToToolError(t *testing.T) {
 	// reaching the panicking Run — the "nil map write" assertion would then fail
 	// spuriously. Pinning it off here makes this test deterministic regardless of
 	// what other tests in the package did to the global (e.g. TestGuardedToolCall*).
-	oldMark := UntrustedMarkingEnabled
-	UntrustedMarkingEnabled = nil
-	defer func() { UntrustedMarkingEnabled = oldMark }()
+	oldMark := UntrustedMarkingEnabled()
+	SetUntrustedMarkingEnabled(nil)
+	defer func() { SetUntrustedMarkingEnabled(oldMark) }()
 
 	boom := actool.Build(actool.Spec{
 		Name: "boom",

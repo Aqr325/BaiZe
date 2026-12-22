@@ -37,7 +37,25 @@ func SetPromptOverride(f promptOverrideFunc) {
 // OpsecEnabled is wired by the server to the persisted global setting. Keeping
 // the block here makes it a code-owned runtime tail: database-edited prompts
 // cannot accidentally remove the operational safety guidance.
-var OpsecEnabled func() bool
+// server 接线 + 泄漏 engine worker 并发读 → atomic.Pointer 支撑的 getter/setter。
+var opsecEnabledPtr atomic.Pointer[func() bool]
+
+// OpsecEnabled returns the currently wired hook, or nil if none.
+func OpsecEnabled() func() bool {
+	if p := opsecEnabledPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetOpsecEnabled wires the hook; nil clears it. Thread-safe.
+func SetOpsecEnabled(f func() bool) {
+	if f == nil {
+		opsecEnabledPtr.Store(nil)
+		return
+	}
+	opsecEnabledPtr.Store(&f)
+}
 
 const opsecPromptBlock = `【OPSEC 准则（硬约束，仅次于授权范围和任务操作约束）】
 
@@ -124,7 +142,7 @@ func renderSystem(agentKey, def string, vars any) string {
 	if mem := memoryTail(promptTaskID(vars)); mem != "" {
 		out += "\n\n" + mem
 	}
-	if OpsecEnabled != nil && OpsecEnabled() {
+	if opsec := OpsecEnabled(); opsec != nil && opsec() {
 		out += "\n\n" + opsecPromptBlock
 	}
 	if untrustedOn() {

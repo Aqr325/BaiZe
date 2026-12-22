@@ -48,13 +48,13 @@ func (s *Server) wireDelegation() {
 		}
 	}
 
-	agent.BuildDelegateTool = func() actool.CoreTool {
+	agent.SetBuildDelegateTool(func() actool.CoreTool {
 		return delegation.NewDelegateTool(delegation.DelegateToolOptions{
 			Service: svc,
 			Broker:  broker,
 		})
-	}
-	agent.ChildProviderFor = func(cfg delegation.ChildConfig) (llm.Provider, error) {
+	})
+	agent.SetChildProviderFor(func(cfg delegation.ChildConfig) (llm.Provider, error) {
 		// 子代理按「子代理」用途角色路由：委派是批量派生，单次成本被放大最快，
 		// 所以角色绑定优先于全局激活 profile。未配置角色绑定时行为完全不变。
 		if id := s.roleProfile(llmrole.RoleAgent, "", nil); id != nil {
@@ -67,15 +67,15 @@ func (s *Server) wireDelegation() {
 			return nil, fmt.Errorf("no LLM provider configured; set one in the LLM settings (or ARTEX_LLM_*) to enable subagents")
 		}
 		return prov, nil
-	}
-	agent.ChildStore = func() *db.ExplorationStore {
+	})
+	agent.SetChildStore(func() *db.ExplorationStore {
 		// Subagents are task-less by construction: no ExplorationStore, so the
 		// domain tools that require one are unavailable. The child still has the
 		// SDK generic tools to carry out its goal.
 		return nil
-	}
-	agent.ChildWorkDir = s.m.dir
-	agent.ChildProxy = func() (string, string) {
+	})
+	agent.SetChildWorkDir(s.m.dir)
+	agent.SetChildProxy(func() (string, string) {
 		return s.m.ProxyAddr(), s.m.ProxyCACert()
-	}
+	})
 }

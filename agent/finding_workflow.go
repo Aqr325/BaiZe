@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
@@ -13,10 +14,29 @@ const findingIDGuidance = "\n\n**漏洞编号约定**：finding_id 是独立漏�
 // The server supplies the persisted setting. A missing setting/host is off.
 // Consulted at assembly and again on writes so an already-running session
 // cannot keep binding after the user switches the feature off.
-var FindingTrafficBindingEnabled func() bool
+// findingTrafficBindingEnabledPtr is the atomic backing for FindingTrafficBindingEnabled().
+var findingTrafficBindingEnabledPtr atomic.Pointer[func() bool]
+
+// FindingTrafficBindingEnabled returns the currently wired hook, or nil if none.
+func FindingTrafficBindingEnabled() func() bool {
+	if p := findingTrafficBindingEnabledPtr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetFindingTrafficBindingEnabled wires the hook; nil clears it. Thread-safe.
+func SetFindingTrafficBindingEnabled(f func() bool) {
+	if f == nil {
+		findingTrafficBindingEnabledPtr.Store(nil)
+		return
+	}
+	findingTrafficBindingEnabledPtr.Store(&f)
+}
 
 func findingTrafficBindingEnabled() bool {
-	return FindingTrafficBindingEnabled != nil && FindingTrafficBindingEnabled()
+	f := FindingTrafficBindingEnabled()
+	return f != nil && f()
 }
 
 // Applied after ToolResolve: user descriptions and prompts remain intact, while

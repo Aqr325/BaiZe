@@ -300,10 +300,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
 	if m.pg != nil {
-		agent.OpsecEnabled = func() bool { return m.pg.GetBool(settingOpsecEnabled, false) }
+		agent.SetOpsecEnabled(func() bool { return m.pg.GetBool(settingOpsecEnabled, false) })
 		// 外部内容不可信标记：WebFetch / MCP 返回值加数据块围栏 + 系统提示词边界。
 		// 默认开启（fail-safe）：安全默认，用户可显式关闭回到旧行为。
-		agent.UntrustedMarkingEnabled = func() bool { return m.pg.GetBool(settingUntrustedMarking, true) }
+		agent.SetUntrustedMarkingEnabled(func() bool { return m.pg.GetBool(settingUntrustedMarking, true) })
 		// 长期记忆：接线到 memories 表，agent 系统提示词据此注入【已沉淀记忆】。
 		s.wireMemoryHooks()
 		agent.SetPromptOverride(func(key string) (string, bool) {
@@ -324,36 +324,36 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			return t, true
 		})
 		// Wire DB-stored wrap-up (settlement) prompts. Empty column → built-in default.
-		agent.WrapupOverride = func(key string) (string, bool) {
+		agent.SetWrapupOverride(func(key string) (string, bool) {
 			a, err := m.pg.GetAgentByKey(key)
 			if err != nil || a == nil || a.WrapupPrompt == "" {
 				return "", false
 			}
 			return a.WrapupPrompt, true
-		}
+		})
 		// Wire DB-stored wrap-up turn budgets. 0 / missing → built-in per-agent default.
-		agent.WrapupMaxTurnsOverride = func(key string) (int, bool) {
+		agent.SetWrapupMaxTurnsOverride(func(key string) (int, bool) {
 			a, err := m.pg.GetAgentByKey(key)
 			if err != nil || a == nil || a.WrapupMaxTurns <= 0 {
 				return 0, false
 			}
 			return a.WrapupMaxTurns, true
-		}
+		})
 		// Wire DB-stored TASK-TIMEOUT wrap-up prompt/turns (worker/planner). Empty/0 → default.
-		agent.WrapupTaskTimeoutOverride = func(key string) (string, bool) {
+		agent.SetWrapupTaskTimeoutOverride(func(key string) (string, bool) {
 			a, err := m.pg.GetAgentByKey(key)
 			if err != nil || a == nil || a.TaskTimeoutWrapupPrompt == "" {
 				return "", false
 			}
 			return a.TaskTimeoutWrapupPrompt, true
-		}
-		agent.WrapupTaskTimeoutTurnsOverride = func(key string) (int, bool) {
+		})
+		agent.SetWrapupTaskTimeoutTurnsOverride(func(key string) (int, bool) {
 			a, err := m.pg.GetAgentByKey(key)
 			if err != nil || a == nil || a.TaskTimeoutWrapupMaxTurns <= 0 {
 				return 0, false
 			}
 			return a.TaskTimeoutWrapupMaxTurns, true
-		}
+		})
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
@@ -406,12 +406,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	if m.pg != nil {
-		agent.CredentialRecorded = func() {
+		agent.SetCredentialRecorded(func() {
 			select {
 			case s.credentialWake <- struct{}{}:
 			default:
 			}
-		}
+		})
 		s.seedCredentialProcessor()
 		go s.runCredentialProcessor(s.ctx) // 同步传参：s.ctx 在 New 执行期求值，先于测试改写
 	}

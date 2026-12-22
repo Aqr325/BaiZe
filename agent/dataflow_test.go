@@ -155,9 +155,9 @@ func TestCheckTaintInArgsBadJSON(t *testing.T) {
 // ---- recordExternalSpans + checkToolArgTaint 集成 ----
 
 func TestRecordAndCheckCrossCall(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	resetDataFlowForTest()
 
 	ctx := WithRunInfo(context.Background(), RunInfo{SessionID: "run-1"})
@@ -177,9 +177,9 @@ func TestRecordAndCheckCrossCall(t *testing.T) {
 }
 
 func TestRunIsolation(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	resetDataFlowForTest()
 
 	ctxA := WithRunInfo(context.Background(), RunInfo{SessionID: "A"})
@@ -201,9 +201,9 @@ func TestRunIsolation(t *testing.T) {
 // ---- 边界 ----
 
 func TestRecordExternalSpansBounds(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	resetDataFlowForTest()
 
 	ctx := WithRunInfo(context.Background(), RunInfo{SessionID: "bounds"})
@@ -224,9 +224,9 @@ func TestRecordExternalSpansBounds(t *testing.T) {
 // ---- ASI06 隔离阻断 / 溯源警告（guardedTool.Call 全链路） ----
 
 func TestGuardedToolCallASI06Isolation(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	resetDataFlowForTest()
 
 	ctx := WithRunInfo(context.Background(), RunInfo{SessionID: "asi06"})
@@ -285,9 +285,9 @@ func TestGuardedToolCallASI06Isolation(t *testing.T) {
 // ---- DataFlowRecentHits ----
 
 func TestDataFlowRecentHits(t *testing.T) {
-	old := UntrustedMarkingEnabled
-	defer func() { UntrustedMarkingEnabled = old }()
-	UntrustedMarkingEnabled = func() bool { return true }
+	old := UntrustedMarkingEnabled()
+	defer func() { SetUntrustedMarkingEnabled(old) }()
+	SetUntrustedMarkingEnabled(func() bool { return true })
 	resetDataFlowForTest()
 
 	ctx := WithRunInfo(context.Background(), RunInfo{SessionID: "hits"})
