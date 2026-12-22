@@ -1,0 +1,37 @@
+title: ARTEX Agent Working Memory Sent to LLM Backend
+id: 05db395f-eb43-55d4-90ad-d51fc3cae1e3
+status: experimental
+description: |
+    Detects ARTEX agent prompts arriving at an LLM inference backend such as Ollama.
+    Unit 42 ran AI decoys posed as exposed Ollama servers and received 616 real task
+    prompts from an ARTEX operation between 2026-10-26 and 2026-12-02. An agentic
+    framework must send its working memory to the LLM to run, so these prompts carry
+    the system prompt, a knowledge-graph excerpt and worker results. A match means
+    something is using this backend as an inference endpoint - treat it as a lead and
+    confirm with other ARTEX activity from the same source. The fixed probe alone is
+    low value; the knowledge-graph terms are what make this specific to ARTEX-class
+    agents.
+references:
+    - https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt
+author: ThreatDefence
+date: 2026-12-22
+tags:
+    - attack.reconnaissance
+    - attack.t1595
+logsource:
+    category: webserver
+detection:
+    selection_probe:
+        cs-body|contains:
+            - 'Reply with exactly: OK'
+            - 'Reply with exactly the word: PONG'
+    selection_memory_a:
+        cs-body|contains: 'intent'
+    selection_memory_b:
+        cs-body|contains: 'knowledge graph'
+    condition: selection_probe or all of selection_memory_*
+falsepositives:
+    - Legitimate applications that use the same fixed probe strings
+    - Authorized penetration tests that route agents through this backend
+    - LLM gateway request-body logging that is off by default, in which case this rule cannot fire
+level: medium

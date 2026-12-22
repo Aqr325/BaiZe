@@ -11,6 +11,8 @@ ARTEX attacks move fast but leave a lot behind. Work in this order, because each
 
 Hunts 23 to 30 come from the ARTEX source code rather than from reported intrusions ([what the code shows](source-code-signals.md)). Run 23, 24 and 26 with step 3, 28 and 29 with step 6, and 25 when an operator may have turned on a noise profile to stay quiet.
 
+7. **Check your own LLM endpoints.** If you run an Ollama server or an LLM gateway, search its request logs for the backend-validation prompts (`Reply with exactly: OK`, then `Reply with exactly the word: PONG` about 18 hours later) and for prompts carrying `intent` and `knowledge graph` terms. Unit 42 let an ARTEX operation use its AI decoys as an inference backend and received 616 real task prompts: the agents' system prompts, knowledge-graph excerpts and worker results all passed through. A hit means your endpoint was used as someone's model backend, not that it was attacked directly. Confirm with the source address and the other steps above.
+
 Start the time range at August 1, 2026, the earliest malicious use the FBI and Google report.
 
 ## Tuning

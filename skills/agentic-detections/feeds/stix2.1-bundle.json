@@ -1,6 +1,6 @@
 {
  "type": "bundle",
- "id": "bundle--14fc0e1a-65dc-5de7-b766-f2759126da6f",
+ "id": "bundle--dacf962d-95e2-5ab8-a4bc-d88505fb6ed1",
  "objects": [
   {
    "type": "identity",
@@ -13969,6 +13969,348 @@
    "relationship_type": "indicates",
    "source_ref": "indicator--97af5b23-530b-50c2-b935-1e18a551301c",
    "target_ref": "tool--666d3ef8-7359-5891-9d94-8ac80847885f"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--79bfdce9-d58c-5264-8efe-5291c700f801",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 45.61.137.16",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '45.61.137.16']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--0157895b-f9e4-50b7-b4ca-09c9404d3abc",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--79bfdce9-d58c-5264-8efe-5291c700f801",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--8c8becbc-375e-5ff1-a51d-4b3ea6623171",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 49.77.53.44",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '49.77.53.44']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--0dde24f3-1cf5-5f1c-b9dc-1399dcbc4930",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--8c8becbc-375e-5ff1-a51d-4b3ea6623171",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--4b34a0be-1148-5973-93b3-e711e768ca60",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 49.77.53.45",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '49.77.53.45']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--55f8dbe7-c17d-508f-ae5e-de7406b7e5af",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--4b34a0be-1148-5973-93b3-e711e768ca60",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--24cf5cc1-1110-5e7e-8e49-534022e580b3",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 49.77.53.54",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '49.77.53.54']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--ca868d1e-12d5-50b1-9d79-3e60305baa24",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--24cf5cc1-1110-5e7e-8e49-534022e580b3",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--65aabeee-3ffa-579a-b53a-f06dfe9208f8",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 58.213.79.138",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '58.213.79.138']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--0b545d0c-6067-57fb-a898-86f03089a70c",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--65aabeee-3ffa-579a-b53a-f06dfe9208f8",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--c9779038-0c85-5617-9622-f76b8d358a6e",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 101.33.238.141",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '101.33.238.141']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--76050231-b8aa-53dc-b5ec-bcaf57344c47",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--c9779038-0c85-5617-9622-f76b8d358a6e",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--18ff988f-f650-5623-bb54-0c4f461d069d",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 114.132.157.121",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '114.132.157.121']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--ce539b27-c9df-57d0-af74-42487b9c29fc",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--18ff988f-f650-5623-bb54-0c4f461d069d",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--b1cb6283-4034-5512-b145-0340d621bbb1",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 144.24.21.191",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '144.24.21.191']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--528c1a04-fec8-5611-a4a1-72a7215868a5",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--b1cb6283-4034-5512-b145-0340d621bbb1",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
+  },
+  {
+   "type": "indicator",
+   "spec_version": "2.1",
+   "id": "indicator--f50d751c-d3f1-5eac-8c4e-1d6215ec87d8",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "created_by_ref": "identity--cfb32124-d0d1-5d3a-8537-b5b8d8c30a0d",
+   "name": "ARTEX ipv4: 183.206.17.252",
+   "description": "Address associated with an ARTEX operation whose agent prompts reached Unit 42 AI decoys posing as exposed Ollama servers, 2026-10-26 to 2026-12-02. Reported by Unit 42.",
+   "indicator_types": [
+    "malicious-activity"
+   ],
+   "pattern": "[ipv4-addr:value = '183.206.17.252']",
+   "pattern_type": "stix",
+   "valid_from": "2026-12-21T00:00:00Z",
+   "confidence": 60,
+   "labels": [
+    "artex",
+    "medium"
+   ],
+   "external_references": [
+    {
+     "source_name": "Unit 42",
+     "url": "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-21-ARTEX-agent-prompts-and-attacks.txt"
+    }
+   ],
+   "valid_until": "2027-06-21T00:00:00Z"
+  },
+  {
+   "type": "relationship",
+   "spec_version": "2.1",
+   "id": "relationship--34bbcce9-23a8-5aea-9118-a4b5b1c5253e",
+   "created": "2026-11-21T00:00:00.000Z",
+   "modified": "2026-11-21T00:00:00.000Z",
+   "relationship_type": "indicates",
+   "source_ref": "indicator--f50d751c-d3f1-5eac-8c4e-1d6215ec87d8",
+   "target_ref": "tool--0f9509c5-a733-5dc8-864c-0afd7bd3c84c"
   }
  ]
 }

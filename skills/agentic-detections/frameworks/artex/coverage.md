@@ -5,6 +5,7 @@ Which behavior each platform covers. S = Sigma rule (converted in `generated/`),
 | Behavior | Data source | Sigma | Sentinel / Defender | Splunk | Elastic | Zeek | Suricata |
 |---|---|---|---|---|---|---|---|
 | ARTEX user agents | Web, proxy, sign-in, CloudTrail, Okta | S | N | N | N | N, I | N |
+| Agent working memory sent to an LLM backend (Unit 42 decoys) | LLM gateway / Ollama request logs | S | I | I | | | |
 | Placeholder probe paths | Web, WAF, S3 access | S | N | N | N | N | N |
 | alg:none JWT spray on SSO routes | Web, WAF | S | N | N | N | N | N |
 | OAuth callback probe | Web, WAF | S | N | N | N | N | N |

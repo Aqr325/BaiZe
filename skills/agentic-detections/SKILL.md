@@ -30,7 +30,7 @@ description: >
 
 | 框架 | 说明 | 规则位置 |
 |---|---|---|
-| **artex** | Go planner/worker + Web 控制台；白泽是它的 fork | `frameworks/artex/`（KQL 31/Sentinel 7/Sigma 36/Suricata 43/YARA 4/Zeek + 246 IOC） |
+| **artex** | Go planner/worker + Web 控制台；白泽是它的 fork | `frameworks/artex/`（KQL 31/Sentinel 7/Sigma 37/Suricata 43/YARA 4/Zeek + 257 IOC） |
 | cairn | Python 引擎驱动 Claude/Codex/Pi 在 Kali 容器 | `frameworks/cairn/` |
 | pentagi | Go 多 agent 平台，每任务一个 Kali 容器 | `frameworks/pentagi/` |
 | hexstrike | Python MCP server 给 AI 约 150 安全工具（白泽已接入该 MCP） | `frameworks/hexstrike/` |

@@ -18,6 +18,12 @@ Maintained by [ThreatDefence](https://threatdefence.com). The full advisory, wit
 
 AntiFox ([AntiFox-AI/antifox](https://github.com/AntiFox-AI/antifox)) is ARTEX 0.1.1 renamed and maintained as its own project, so every ARTEX rule applies to it. Arctic Wolf Labs tied AntiFox consoles on Alibaba Cloud to intrusions in which an IIS web shell read `web.config` secrets and stolen AWS keys were used for broad enumeration that read a production secret. **Hunt 31** covers that sequence. The indicators add the two Arctic Wolf addresses, exposed AntiFox consoles, the console title, image `ghcr.io/antifox-ai/antifox`, its `antifox-enrich/1.0` and `antifox-selfupdate` user agents, its unauthenticated recording proxy on 8788 and the web shell file patterns.
 
+## LLM backend use, reported by Unit 42 (December 2026)
+
+Unit 42 ran AI decoys posed as exposed Ollama inference servers. An ARTEX operation added them to its LLM backend pool and sent 616 real task prompts between 2026-10-26 and 2026-12-02. The prompts exposed the operation's working memory: each agent's system prompt, knowledge-graph excerpts and worker results. The operation validated the decoys first with `Reply with exactly: OK`, then quality-graded them about 18 hours later with `Reply with exactly the word: PONG`; the decoys failed and task prompts stopped. This is the first reporting of ARTEX prompts arriving at an LLM backend rather than a target under test.
+
+Nine addresses and the two validation prompts are in the indicator CSV and derived feeds. The `web_artex_llm_backend_probe` Sigma rule looks for those prompts or agent working-memory terms in LLM gateway request logs. If you operate an Ollama server or an LLM gateway, check step 7 of the [hunting order](hunting-order.md). A match means your endpoint was used as an inference backend, not that it was attacked directly.
+
 ## What's new in 1.1.0
 
 Version 1.1.0 adds detections drawn from the ARTEX source code itself, not only from reported intrusions. [`docs/source-code-signals.md`](source-code-signals.md) lists every signal with the file it comes from, the log source that sees it and how easily an operator can remove it. The article that explains them is at **https://threatdefence.com/article/artex-source-code-signals-deep-hunting**.
