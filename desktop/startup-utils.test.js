@@ -37,12 +37,24 @@ test("tailLines: 取末尾 n 个非空行并规整 CRLF", () => {
   assert.equal(tailLines(undefined), "");
 });
 
-test("describeStartupFailure: spawn 失败带错误码与 Defender 提示", () => {
+test("describeStartupFailure: spawn 失败带错误码与 Defender 提示（win32）", () => {
   const err = Object.assign(new Error("spawn baize.exe EACCES"), { code: "EACCES" });
-  const msg = describeStartupFailure({ exe: "baize.exe", error: err, target: "http://127.0.0.1:8787" });
+  const msg = describeStartupFailure({
+    exe: "baize.exe",
+    error: err,
+    target: "http://127.0.0.1:8787",
+    platform: "win32",
+  });
   assert.match(msg, /EACCES/);
   assert.match(msg, /127\.0\.0\.1:8787/);
   assert.match(msg, /Defender/);
+});
+
+test("describeStartupFailure: 非 Windows 不给 Defender 提示", () => {
+  const err = Object.assign(new Error("spawn baize EACCES"), { code: "EACCES" });
+  const msg = describeStartupFailure({ exe: "baize", error: err, platform: "linux" });
+  assert.match(msg, /EACCES/);
+  assert.doesNotMatch(msg, /Defender/);
 });
 
 test("describeStartupFailure: 非零退出带 exit code 与 stderr 末尾", () => {

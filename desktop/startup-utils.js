@@ -55,7 +55,18 @@ function tailLines(text, n = 20) {
 
 // 把子进程的失败状态翻译成用户能行动的一段话。
 // timedOut：进程还活着但没就绪，与「秒退」是两种不同的故障，不能混为一谈。
-function describeStartupFailure({ exe, error, code, signal, stderrTail, target, timedOut, timeoutMs = 15000 } = {}) {
+// platform：默认取当前平台，测试里可显式指定以覆盖两平台分支。
+function describeStartupFailure({
+  exe,
+  error,
+  code,
+  signal,
+  stderrTail,
+  target,
+  timedOut,
+  timeoutMs = 15000,
+  platform = process.platform,
+} = {}) {
   const lines = [];
   if (timedOut) {
     lines.push(`${exe} 已启动，但 ${timeoutMs / 1000}s 内未就绪（进程仍在运行，可能是数据库连不上或启动很慢）`);
@@ -71,7 +82,7 @@ function describeStartupFailure({ exe, error, code, signal, stderrTail, target, 
   if (tail) {
     lines.push(`stderr（末尾 20 行）：\n${tail}`);
   }
-  if (process.platform === "win32" && !timedOut) {
+  if (platform === "win32" && !timedOut) {
     // 被安全软件拦截时 spawn 常表现为 EPERM/EACCES/ENOENT，或进程非 0 秒退。
     const blocked = error && ["EPERM", "EACCES", "ENOENT"].includes(error.code);
     if (blocked || (!error && code !== 0 && code !== null)) {
