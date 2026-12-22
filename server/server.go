@@ -1107,6 +1107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm", s.getLLM)
 	mux.HandleFunc("POST /api/llm", s.setLLM)
 	mux.HandleFunc("POST /api/llm/test", s.testLLM)
+	mux.HandleFunc("POST /api/llm/probe", s.probeLLM) // 后端真实性探针（随机挑战，防蜜罐）
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
