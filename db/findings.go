@@ -41,10 +41,12 @@ type DBFinding struct {
 	DataFlow        string
 	ReproConditions string
 	Impact          string
-	Worker          string
-	AssetIDs        []int64
-	Status          string
-	EvidenceGrade   string // self_claim | local_effect | remote_verified
+	// 内容寻址证据哈希（Suijin 式防篡改）：规范化 sha256，报告生成时重算比对，不匹配即标红。
+	EvidenceHash  string
+	Worker        string
+	AssetIDs      []int64
+	Status        string
+	EvidenceGrade string // self_claim | local_effect | remote_verified
 	// 证据驱动分类/分级（借 Today Security 方法论，见 evidence_triage.go）。
 	HarmPrimitive        string // 危害原语：rce/auth_bypass/privilege_escalation/unauthorized/.../other
 	AssetTier            string // 受影响资产最高分层：s/a/b/c
@@ -167,10 +169,12 @@ func (d *DB) AddFindingGrade(taskID, nodeID int64, vulnclass, name, severity, su
 	var id int64
 	// 证据驱动三字段（危害原语/资产分层/五档分级），best-effort，见 computeTriageFields。
 	harmPrim, assetTier, triageTier := computeTriageFields(d, assetIDs, vulnclass, name, summary, severity, evidenceGrade, "pending")
+	// 内容寻址证据哈希（Suijin 式防篡改）：入库即固化，报告时重算比对。
+	evidenceHash := ComputeEvidenceHash(severity, evidenceGrade, triggerPoint, dataFlow, reproConditions, impact, evidence, worker)
 	err := d.QueryRow(
-		`INSERT INTO findings (task_id, node_id, vulnclass, name, severity, summary, evidence, worker, asset_ids, evidence_grade, trigger_point, data_flow, repro_conditions, impact, harm_primitive, asset_tier, triage_tier)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
-		tid, nid, vulnclass, name, severity, summary, evidence, worker, string(aidsJSON), evidenceGrade, triggerPoint, dataFlow, reproConditions, impact, harmPrim, assetTier, triageTier,
+		`INSERT INTO findings (task_id, node_id, vulnclass, name, severity, summary, evidence, worker, asset_ids, evidence_grade, trigger_point, data_flow, repro_conditions, impact, evidence_hash, harm_primitive, asset_tier, triage_tier)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+		tid, nid, vulnclass, name, severity, summary, evidence, worker, string(aidsJSON), evidenceGrade, triggerPoint, dataFlow, reproConditions, impact, evidenceHash, harmPrim, assetTier, triageTier,
 	).Scan(&id)
 	return id, err
 }
@@ -192,6 +196,7 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 		f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), COALESCE(f.evidence_grade, 'self_claim'), f.created_at,
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
 	       COALESCE(f.trigger_point, ''), COALESCE(f.data_flow, ''), COALESCE(f.repro_conditions, ''), COALESCE(f.impact, ''),
+	       COALESCE(f.evidence_hash, ''),
 	       COALESCE(f.harm_primitive, ''), COALESCE(f.asset_tier, 'c'), COALESCE(f.triage_tier, 6),
 	(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
 	(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id AND b.role IN ('proof','verification'))`
@@ -208,7 +213,7 @@ func scanFindings(rows interface {
 		var aidsJSON string
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.EvidenceGrade, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion,
-			&f.TriggerPoint, &f.DataFlow, &f.ReproConditions, &f.Impact,
+			&f.TriggerPoint, &f.DataFlow, &f.ReproConditions, &f.Impact, &f.EvidenceHash,
 			&f.HarmPrimitive, &f.AssetTier, &f.TriageTier, &f.TrafficCount, &f.ProofTrafficCount); err != nil {
 			return nil, err
 		}
@@ -630,7 +635,7 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.EvidenceGrade, &f.CreatedAt,
 			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion,
-			&f.TriggerPoint, &f.DataFlow, &f.ReproConditions, &f.Impact,
+			&f.TriggerPoint, &f.DataFlow, &f.ReproConditions, &f.Impact, &f.EvidenceHash,
 			&f.HarmPrimitive, &f.AssetTier, &f.TriageTier, &f.TrafficCount, &f.ProofTrafficCount, &f.Report); err != nil {
 			return nil, err
 		}
@@ -799,7 +804,7 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.EvidenceGrade, &f.CreatedAt,
 		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion,
-		&f.TriggerPoint, &f.DataFlow, &f.ReproConditions, &f.Impact,
+		&f.TriggerPoint, &f.DataFlow, &f.ReproConditions, &f.Impact, &f.EvidenceHash,
 		&f.HarmPrimitive, &f.AssetTier, &f.TriageTier, &f.TrafficCount, &f.ProofTrafficCount, &f.Report, &reportConv)
 	if err == sql.ErrNoRows {
 		return nil, nil

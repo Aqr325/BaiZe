@@ -12,6 +12,8 @@ package db
 // 与 ModelEvidenceGrade 一脉相承：预测性/未证实措辞只能降级，不能升级。
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"regexp"
@@ -381,4 +383,90 @@ func GravityDecay(ageHours, halfLifeHours float64) float64 {
 
 func formatDecay(d float64) string {
 	return fmt.Sprintf("%.2f", d)
+}
+
+// ── 证据等级 → 严重性硬上限（借鉴 Suijin「结构诚实的严重性」）──────────────────────
+// Suijin 的判据：证据只撑得起信息级输出的，评级自动压不上去（「200 OK 什么也
+// 不证明」）。白泽的对应物是 evidence_grade——它已经是「证据有多硬」的确定性
+// 度量，所以用它硬约束 severity 上限，只降不升（与 ApplyEvidenceChainGuard 的
+// 保守原则一致，但这是按证据等级、而非按阶段3措辞的粗粒度闸门）。
+//
+// 上限表（只降不升）：
+//   self_claim（外部自述，无独立验证）→ 最高 medium：任何自述都不得称 high/critical。
+//   local_effect（可复现本地效果，无远端独立验证）→ 最高 high：可复现是实打实的，
+//     但没有独立远端验证，不得称 critical。
+//   remote_verified（独立远端复现验证）→ 无上限（可 critical）。
+// 任何未知等级 → 按最保守 self_claim 处理（绝不因错误输入而升级）。
+
+// SeverityCapByEvidenceGrade 返回证据等级允许的最高 severity。
+// 返回 "" 表示无上限（仅 remote_verified）。
+func SeverityCapByEvidenceGrade(grade string) string {
+	switch grade {
+	case EvidenceGradeRemoteVerified:
+		return "" // 无上限
+	case EvidenceGradeLocalEffect:
+		return SeverityHigh
+	default: // self_claim 或未知值：最保守
+		return SeverityMedium
+	}
+}
+
+// ApplySeverityCap 把 severity 压到证据等级允许的上限内。只降不升；命中降级时
+// 返回说明，未命中返回原值。入参非法等级按 self_claim 处理。
+func ApplySeverityCap(grade, severity string) (string, []string) {
+	cap := SeverityCapByEvidenceGrade(grade)
+	if cap == "" {
+		return severity, nil
+	}
+	if severityRank(severity) < severityRank(cap) { // 秩越小越严重；原级比上限更严重 → 降
+		return cap, []string{fmt.Sprintf("证据等级 %s 只支撑到 %s，severity 已按结构诚实规则压降（不可升级）", grade, cap)}
+	}
+	return severity, nil
+}
+
+// severityRank 把严重等级映射为可比较的秩（越小越严重）。用于 ApplySeverityCap 的
+// 上限比较。未知等级按「最严重」计（rank 0）——绝不可因拼写错误而逃过上限，
+// 反而应被上限压住（只降不升的保守方向）。
+func severityRank(s string) int {
+	switch s {
+	case SeverityCritical:
+		return 0
+	case SeverityHigh:
+		return 1
+	case SeverityMedium:
+		return 2
+	case SeverityLow:
+		return 3
+	default: // 未知 → 最严重，必被上限压住
+		return 0
+	}
+}
+
+// ── 内容寻址证据哈希（借鉴 Suijin「内容寻址、防篡改的证据」）─────────────────────
+// Suijin 把确认的发现存成内容寻址、防篡改的证据，报告生成那一刻重算每个 proof
+// 的哈希，对不上就标红。白泽此前只有 EvidenceVersion 计数（可被绕过/漂移），
+// 内容哈希让「证据没被改过」有密码学依据：任何字段被改动，哈希必变。
+//
+// ComputeEvidenceHash 对一条发现的证据字段做规范化哈希。字段顺序固定，拼接用
+// 单位分隔符（0x1F），保证「字段边界」不被拼接歧义绕过（如 a="x" b="y" 与
+// a="x y" b="" 不会撞哈希）。只哈希证据身份字段，不含 id/时间等易变字段。
+func ComputeEvidenceHash(severity, evidenceGrade, triggerPoint, dataFlow, reproConditions, impact, evidence, worker string) string {
+	h := sha256.New()
+	parts := []string{severity, evidenceGrade, triggerPoint, dataFlow, reproConditions, impact, evidence, worker}
+	for i, p := range parts {
+		if i > 0 {
+			h.Write([]byte{0x1F})
+		}
+		h.Write([]byte(p))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// EvidenceHashMatches 判定重新计算的哈希与记录的哈希是否一致。空记录哈希视为
+// 「旧数据未打哈希」，保守返回 false（触发重打/标记），绝不静默通过。
+func EvidenceHashMatches(recorded, recomputed string) bool {
+	if recorded == "" {
+		return false
+	}
+	return recorded == recomputed
 }

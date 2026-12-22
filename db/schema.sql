@@ -1209,6 +1209,9 @@ CREATE TABLE IF NOT EXISTS findings (
     data_flow        TEXT NOT NULL DEFAULT '',
     repro_conditions TEXT NOT NULL DEFAULT '',
     impact           TEXT NOT NULL DEFAULT '',
+    -- 内容寻址证据哈希（Suijin 式防篡改）：对证据身份字段做规范化 sha256，报告生成时
+    -- 重算并比对，不匹配即标红（tamper-evident）。'' 表示未打哈希（旧数据），报告时保守重打/标记。
+    evidence_hash    TEXT NOT NULL DEFAULT '',
     worker      TEXT NOT NULL DEFAULT '',
     asset_ids   JSONB NOT NULL DEFAULT '[]',
     -- 处置状态：pending 待处理 / in_progress 处理中 / confirmed 已确认 / resolved 已处理 / fixed 已修复 /
@@ -1220,6 +1223,23 @@ CREATE TABLE IF NOT EXISTS findings (
     report_conversation_id BIGINT REFERENCES conversations(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 死胡同账本（负面知识）—— 借鉴 Suijin「记忆跨局，死胡同不重复踩」：被封 pattern、
+-- WAF 规则、误报、死凭据全留档，跨会话绕开雷区；关键语义是「污染清洗」——已知
+-- 死胡同不得以「新发现」面目复活（记忆投毒防御的对偶）。expires_at NULL=永久，
+-- 默认 90 天可复测（Suijin 同款）。取值不加 CHECK，统一由 db.ValidNegativeCategory 校验。
+CREATE TABLE IF NOT EXISTS negative_knowledge (
+    id          BIGSERIAL PRIMARY KEY,
+    category    TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    label       TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    confidence  TEXT NOT NULL DEFAULT 'high',
+    expires_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_negative_knowledge_cat_fp ON negative_knowledge (category, fingerprint);
+CREATE INDEX IF NOT EXISTS idx_negative_knowledge_expires ON negative_knowledge (expires_at);
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS name   TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report TEXT NOT NULL DEFAULT '';

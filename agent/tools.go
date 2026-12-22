@@ -1360,6 +1360,15 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if len(chainNotes) > 0 {
 			guardNotes = append(guardNotes, "[三阶段链路分析] "+strings.Join(chainNotes, "；"))
 		}
+		// 死胡同账本（负面知识）污染清洗 —— 借鉴 Suijin「记忆跨局，死胡同不重复踩」：
+		// 同一指纹（类别+PoC）若已登记为已知死胡同，则不再当作「新发现」确认，只追加
+		// 守卫提示。只提示不阻断（fail-safe：90 天可复测期过后自然放行，不误伤复发）。
+		if t.ts != nil {
+			deadFP := db.NegativeFingerprint(db.NegativeDeadEnd, a.VulnClass, a.Evidence)
+			if nk, err := t.ts.KnownNegativeMatch(db.NegativeDeadEnd, deadFP); err == nil && nk != nil {
+				guardNotes = append(guardNotes, fmt.Sprintf("[死胡同账本] 该指纹已登记为已知死胡同（%s），不作为新发现确认；原因：%s", nk.Label, nk.Reason))
+			}
+		}
 		guardNote := strings.Join(guardNotes, "\n")
 		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), TriggerPoint: a.TriggerPoint, DataFlow: a.DataFlow, ReproConditions: a.ReproConditions, Impact: a.Impact}
 		var recorded *db.RecordedFinding
@@ -1393,7 +1402,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			EvidenceStatus string `json:"evidence_status"`
 			EvidenceNote   string `json:"evidence_note,omitempty"`
 			GuardNote      string `json:"guard_note,omitempty"`
+			Doctrine       string `json:"doctrine,omitempty"`
 		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
+		// 漏洞类专家 doctrine（Suijin 式）：按上报类别给出该类别的证据纪律，
+		// 提示后续补证据/复核应按该类别的取证规则，而非通用猜测。
+		if d := SpecialistDoctrinePrompt(a.VulnClass); d != "" {
+			result.Doctrine = d
+		}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
 			result.EvidenceNote = "漏洞已保存，未绑定流量。TCP/无包情形可正常继续；若已有核实的 HTTP 流量，请用可用的 bind_finding_traffic 或漏洞页面补绑，再完成证据交接。不要重复创建漏洞。"

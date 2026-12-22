@@ -75,6 +75,11 @@ type Guard struct {
 	// with a repeated fingerprint within the window trip the detector and are
 	// blocked to prevent runaway retry loops. nil = 循环检测未启用.
 	loop *LoopDetector
+	// coverage is the 目标面覆盖率跟踪器（Suijin 泳道偏航，§7.x）. When set, each
+	// tool call is bucketed into a target surface; once a single surface dominates
+	// (≥阈值) or declared surfaces go untested, a non-blocking advisory note is
+	// recorded (提示不阻断，与围栏定位一致). nil = 覆盖率跟踪未启用.
+	coverage *CoverageTracker
 }
 
 // SetDenyConstraintCheck installs a live check for this task's deny constraints.
@@ -103,6 +108,10 @@ func (g *Guard) SetActionBudget(b *ActionBudget) { g.budget = b }
 
 // SetLoopDetector installs the task's 动作指纹死循环检测器(§7.2). nil disables.
 func (g *Guard) SetLoopDetector(d *LoopDetector) { g.loop = d }
+
+// SetCoverageTracker installs the task's 目标面覆盖率跟踪器（Suijin 泳道偏航）。
+// nil disables.
+func (g *Guard) SetCoverageTracker(c *CoverageTracker) { g.coverage = c }
 
 // isSkillTool reports whether the hook event is a skill invocation. The skill
 // meta-tool is named "Skill" (norma), matched case-insensitively so a deny rule
@@ -283,6 +292,16 @@ func (g *Guard) tierGate(ev hook.Event) (hook.Result, bool) {
 	if tier >= TierA2 && IsSimulatedAction(ev.ToolName, ev.Input) {
 		g.record(ev.ToolName, "allow",
 			"疑似模拟替代动作（mock/仿真/替代目标，非真实目标执行）：结果可能未真实生效，勿据「看起来成功」断言确证（§5.6）", "")
+	}
+	// 目标面覆盖率跟踪（Suijin 泳道偏航）：把动作记入所在泳道；出现新的偏航
+	// 建议（过度集中/覆盖缺口）→ 只记录提示，不阻断（与围栏定位一致，§7.x）。
+	if g.coverage != nil {
+		if s := CoverageSurface(ev.ToolName, ev.Input); s != "" {
+			g.coverage.Record(s)
+			if adv := g.coverage.Advice(); len(adv) > 0 {
+				g.record(ev.ToolName, "allow", "覆盖率偏航提示： "+strings.Join(adv, "；"), "")
+			}
+		}
 	}
 	return hook.Result{}, false
 }

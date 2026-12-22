@@ -401,6 +401,13 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			return nil, errors.New("intent_id 必须是本任务的意图（关联任务意图只读）")
 		}
 	}
+	// 证据等级先解析（保守化：模型只能 self_claim/local_effect，见 ModelEvidenceGrade），
+	// 再按「结构诚实」规则硬约束 severity 上限（Suijin 式，见 ApplySeverityCap）。
+	// 必须在 payload/triage/insert 之前做，保证全链路一致；只降不升。
+	grade := ModelEvidenceGrade(in.EvidenceGrade)
+	if capped, _ := ApplySeverityCap(grade, in.Severity); capped != in.Severity {
+		in.Severity = capped
+	}
 	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}, "evidence_chain": map[string]any{"trigger_point": in.TriggerPoint, "data_flow": in.DataFlow, "repro_conditions": in.ReproConditions, "impact": in.Impact}})
 	out := &RecordedFinding{}
 	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
@@ -422,8 +429,8 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 		assets = []int64{}
 	}
 	raw, _ := json.Marshal(assets)
-	grade := ModelEvidenceGrade(in.EvidenceGrade)
 	// 证据驱动三字段（危害原语/资产分层/五档分级），best-effort，见 computeTriageFields。
+	// grade 与 in.Severity（已按证据等级封顶）在函数开头解析，此处直接复用。
 	harmPrim, assetTier, triageTier := computeTriageFields(tx, assets, in.VulnClass, in.Name, in.Summary, in.Severity, grade, "pending")
 	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,evidence_grade,trigger_point,data_flow,repro_conditions,impact,harm_primitive,asset_tier,triage_tier)
 	VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), grade, in.TriggerPoint, in.DataFlow, in.ReproConditions, in.Impact, harmPrim, assetTier, triageTier).Scan(&out.FindingID); err != nil {

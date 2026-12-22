@@ -311,6 +311,12 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV4(); err != nil {
 		return fmt.Errorf("seed intercept rules v4: %w", err)
 	}
+	if err := d.migrateFindingEvidenceHash(); err != nil {
+		return fmt.Errorf("migrate finding evidence hash: %w", err)
+	}
+	if err := d.migrateNegativeKnowledge(); err != nil {
+		return fmt.Errorf("migrate negative knowledge: %w", err)
+	}
 	if err := d.migrateExfilRulesV5(); err != nil {
 		return fmt.Errorf("migrate exfil rules v5: %w", err)
 	}
@@ -815,6 +821,42 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 // cross-field false positive) would never land without this migration. New
 // installs get the corrected patterns from v4 already; this update is a no-op
 // on them. Idempotent via its own settings flag.
+// migrateFindingEvidenceHash 给既有库补内容寻址证据哈希列（Suijin 式防篡改）。
+// schema.sql 已含该列（新库），这里是旧库的幂等滚动升级——ADD COLUMN IF NOT EXISTS
+// 本身幂等，无需 setting 标记。
+func (d *DB) migrateFindingEvidenceHash() error {
+	_, err := d.Exec(`ALTER TABLE findings ADD COLUMN IF NOT EXISTS evidence_hash TEXT NOT NULL DEFAULT ''`)
+	if err != nil {
+		return fmt.Errorf("migrate findings.evidence_hash: %w", err)
+	}
+	return nil
+}
+
+// migrateNegativeKnowledge 给既有库建死胡同账本表（Suijin 负面知识）。
+// CREATE TABLE IF NOT EXISTS 幂等，无需 setting 标记。
+func (d *DB) migrateNegativeKnowledge() error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS negative_knowledge (
+			id          BIGSERIAL PRIMARY KEY,
+			category    TEXT NOT NULL DEFAULT '',
+			fingerprint TEXT NOT NULL DEFAULT '',
+			label       TEXT NOT NULL DEFAULT '',
+			reason      TEXT NOT NULL DEFAULT '',
+			confidence  TEXT NOT NULL DEFAULT 'high',
+			expires_at  TIMESTAMPTZ,
+			created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_negative_knowledge_cat_fp ON negative_knowledge (category, fingerprint)`,
+		`CREATE INDEX IF NOT EXISTS idx_negative_knowledge_expires ON negative_knowledge (expires_at)`,
+	}
+	for _, s := range stmts {
+		if _, err := d.Exec(s); err != nil {
+			return fmt.Errorf("migrate negative_knowledge: %w", err)
+		}
+	}
+	return nil
+}
+
 func (d *DB) migrateExfilRulesV5() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v5"); v == "done" {
 		return nil

@@ -203,7 +203,12 @@ func findingTrafficIDs(f *db.DBFinding) string {
 
 func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	stale := f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion
-	if len(f.TrafficBindings) == 0 && !stale {
+	// 内容寻址证据哈希核验（Suijin 式防篡改）：证据字段入库后被改动 → 哈希必变 → 标红。
+	// '' 表示旧记录未打哈希（非篡改，提示固化而非指控）。
+	recomputed := db.ComputeEvidenceHash(f.Severity, f.EvidenceGrade, f.TriggerPoint, f.DataFlow, f.ReproConditions, f.Impact, f.Evidence, f.Worker)
+	unhashed := f.EvidenceHash == ""
+	tampered := !unhashed && !db.EvidenceHashMatches(f.EvidenceHash, recomputed)
+	if len(f.TrafficBindings) == 0 && !stale && !tampered && !unhashed {
 		return ""
 	}
 	var out strings.Builder
@@ -211,6 +216,11 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	fmt.Fprintf(&out, "证据版本：%d；绑定数量：%d。\n\n", f.EvidenceVersion, len(f.TrafficBindings))
 	if stale {
 		out.WriteString("证据已变更，详细报告待更新。\n\n")
+	}
+	if tampered {
+		out.WriteString("**⚠️ 证据内容哈希校验未通过**——证据在入库后被改动（或字段与哈希不一致），请复核后再采信。\n\n")
+	} else if unhashed {
+		out.WriteString("证据未打内容哈希（旧数据），建议重新固化以启用防篡改校验。\n\n")
 	}
 	for i, b := range f.TrafficBindings {
 		fmt.Fprintf(&out, "%d. **证据 #%d · %s** — `%s %s`，状态码 %d\n", i+1, b.ID, b.Role, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status)
