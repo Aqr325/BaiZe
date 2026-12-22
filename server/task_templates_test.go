@@ -21,7 +21,6 @@ func TestTaskTemplateHTTPCRUD(t *testing.T) {
 	}
 	defer m.Close()
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
-	drainServerRuntimes(t, s) // restoreTaskRuntimes 派生的 worker 写 TempDir，先排空再清理
 	h := s.Handler()
 	token, err := signJWT(s.jwtKey)
 	if err != nil {
@@ -92,7 +91,6 @@ func TestConversationPatchReturnsPinState(t *testing.T) {
 	}
 	defer m.Close()
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
-	drainServerRuntimes(t, s) // restoreTaskRuntimes 派生的 worker 写 TempDir，先排空再清理
 	conversation, err := m.pg.CreateConversation("mainagent", "pin through http", nil)
 	if err != nil {
 		t.Fatal(err)

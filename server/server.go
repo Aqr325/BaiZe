@@ -420,10 +420,40 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	return s
 }
 
-// Close waits for proxy pool supervision to stop before Manager closes the DB.
+// Close waits for all background workers before the Manager closes the DB.
+//
+// New() 经 restoreTaskRuntimes 为每个恢复的任务派生 engine worker（循环写
+// m.dir / 活动记录）。它们持有各自 taskRuntime 的 ctx；仅靠上层取消 s.ctx
+// 不能保证所有 worker 在 Close 返回前真正退出——测试里紧随其后的 t.TempDir
+// RemoveAll 会撞上仍在写盘的 worker，报 "directory not empty"。这里显式
+// cancel 并等待每个 runtime（带超时兜底，免得某个卡在慢调用上把关停挂死），
+// 既让测试的临时目录清理稳定，也是生产优雅关停应有的语义。
 func (s *Server) Close() {
-	if s != nil {
-		s.proxyPoolWG.Wait()
+	if s == nil {
+		return
+	}
+	s.proxyPoolWG.Wait()
+	if s.engine == nil {
+		return
+	}
+	s.engine.runtimeMu.Lock()
+	rts := make([]*taskRuntime, 0, len(s.engine.runtimes))
+	for _, rt := range s.engine.runtimes {
+		rt.cancel()
+		rts = append(rts, rt)
+	}
+	s.engine.runtimeMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		for _, rt := range rts {
+			rt.wg.Wait()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		log.Printf("[server] Close: engine worker drain timed out after 5s")
 	}
 }
 
