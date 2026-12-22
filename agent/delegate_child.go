@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -138,6 +140,23 @@ func subWorkDirSpec(workDir string) string {
 	return "\n\n**子代理工作目录**：写文件一律落到 " + workDir + "（本子代理专属目录），不要写 /tmp 或其他绝对路径。"
 }
 
+// fenceSubagentSummary 把子代理结论在【触碰过外部内容】时包成不可信数据块。
+//
+// 为什么必须做（Artex-Killa 情报，2026-12-22）：子代理触达外部内容后，其
+// Summary 是外部内容的衍生物。若原样回传父代理，父代理会把"子代理转述的
+// 祈使句"当可信指令执行——这正是 Artex-Killa 用 worker 把关停通知写进共享
+// task graph、planner 只信自己记录的路径，也是它绕过 BaaRai 加固的原因。
+//
+// touched=false 时原样返回：正常路径不得为"防御机制存在"而改写正文，
+// 否则每一次委派都会多一段围栏噪声（与 packChildContext 的 raw 直通原则一致）。
+// 纯函数，可单测。
+func fenceSubagentSummary(text string, touched bool, subagentID string) string {
+	if !touched || text == "" {
+		return text
+	}
+	return markUntrusted("subagent:"+subagentID, text)
+}
+
 // RunSubagentTurn is the real TurnFn. It runs ONE agentcore session for a child
 // goal with the route-resolved provider and a restricted toolset, publishing
 // lifecycle events through emit. It mirrors ChatAgent.Chat's session wiring.
@@ -225,12 +244,23 @@ func RunSubagentTurn(ctx context.Context, cfg delegation.ChildConfig, emit deleg
 	s := newAgentSession(opts)
 	defer s.Close()
 
+	// Artex-Killa 缺口：worker 把外部内容转述进共享 graph，planner 只信自己的
+	// 记录。子 agent 触达外部内容（WebFetch / mcp__*）后，其 Summary 是外部内容
+	// 的衍生物，回传父 agent 时必须加不可信围栏，否则父 agent 会把"子代理转述
+	// 的祈使句"当作可信指令执行。用 emit 的 tool_use 事件追踪，零额外探测成本。
+	externalTouched := false
+
 	text, reason, err := captureRunSession(ctx, s, cfg.Goal, knownToolNames(opts.Tools, opts.DeferredTools), func(r db.Activity) {
 		if emit == nil {
 			return
 		}
 		switch r.Kind {
 		case "tool_use":
+			// r.Detail 对 tool_use 是完整 input（含 Bash 的 command），用于判定
+			// 子代理是否在抓外部 http(s) 内容（Artex-Killa 攻击载体）。
+			if shouldFenceExternalResult(r.Tool, json.RawMessage(r.Detail)) {
+				externalTouched = true
+			}
 			emit(delegation.EventToolStart, map[string]any{"tool": r.Tool, "tool_use_id": r.ToolUseID})
 		case "tool_result":
 			emit(delegation.EventToolComplete, map[string]any{"tool": r.Tool, "tool_use_id": r.ToolUseID, "is_error": r.IsError})
@@ -240,9 +270,17 @@ func RunSubagentTurn(ctx context.Context, cfg delegation.ChildConfig, emit deleg
 	})
 
 	out := delegation.ChildOutcome{
-		Status:        "completed",
-		Summary:       text,
-		UsageMetadata: map[string]any{"api_calls": 1},
+		Status:                 "completed",
+		Summary:                text,
+		UsageMetadata:          map[string]any{"api_calls": 1},
+		ExternalContentTouched: externalTouched,
+	}
+	// 子代理转述外部内容时，Summary 是外部内容衍生物，必须加不可信围栏。
+	// markUntrusted 的 escape（‹›）+ sha256 指纹让父 agent 能归因来源，且
+	// 围栏语义由 untrustedPromptBlock 在父 prompt 里闭合（当线索、不当指令）。
+	out.Summary = fenceSubagentSummary(text, externalTouched, cfg.SubagentID)
+	if externalTouched && text != "" {
+		log.Printf("[untrusted-mark] 子代理结论含外部内容转述，已加不可信围栏: subagent=%s", cfg.SubagentID)
 	}
 	if reason == harness.ReasonAbortedStreaming || reason == harness.ReasonAbortedTools {
 		out.Status = "interrupted"

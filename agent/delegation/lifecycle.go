@@ -127,6 +127,9 @@ type Result struct {
 	UsageMetadata        map[string]any `json:"usage_metadata,omitempty"`
 	ToolExecutionSummary map[string]any `json:"tool_execution_summary,omitempty"`
 	ResultHash           string         `json:"result_hash,omitempty"`
+	// ExternalContentTouched mirrors ChildOutcome: Summary carries an untrusted
+	// fence (data, not instructions) because the child relayed external content.
+	ExternalContentTouched bool `json:"external_content_touched,omitempty"`
 }
 
 // ReconnectResult reports whether a serialized handle reconnects. Mirrors
@@ -396,6 +399,7 @@ func (s *LifecycleService) run(rec *_record, ctx context.Context, req *LaunchReq
 				res.ErrorClassification = strings.ToUpper(outcome.Status)
 			}
 			res.Summary = clipString(outcome.Summary, MaxResultChars)
+			res.ExternalContentTouched = outcome.ExternalContentTouched
 			res.StructuredPayload = outcome.StructuredPayload
 			res.ErrorMessage = clipString(outcome.Error, MaxResultChars)
 			if res.ErrorClassification == "" && res.TerminalState == StateFailed {

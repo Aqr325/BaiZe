@@ -27,6 +27,12 @@ type ChildOutcome struct {
 	StructuredPayload    map[string]any
 	UsageMetadata        map[string]any
 	ToolExecutionSummary map[string]any
+	// ExternalContentTouched is true when the child turn consumed content from
+	// an external source (WebFetch / mcp__*). When set, Summary has been wrapped
+	// in the untrusted fence so the parent treats it as data, not instructions.
+	// This is the Artex-Killa gap: a worker relays attacker-influenced text into
+	// the shared graph, and the planner trusts its own recorded facts.
+	ExternalContentTouched bool
 }
 
 // Emit is the per-child event sink: kind + payload. The child calls it for

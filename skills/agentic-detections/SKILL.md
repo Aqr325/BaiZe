@@ -81,3 +81,7 @@ OOB 测试域查询（interactsh/Burp Collaborator/dnslog.cn）。
 5. 主机侧取证（网络规则之外）：`Read <${SKILL_DIR}>/docs/host-provenance-forensics.md`
    —— Linux audit / Windows ETW / CDM 溯源图方法，配合 DUPIN（USENIX Security 2026）
    工具包从审计日志还原 agentic 入侵链。用于自己主机的防守取证，不是攻击能力。
+6. 诱捕反制攻击 agent（Thinkst Artex-Killa）：`Read <${SKILL_DIR}>/docs/artex-killa-countermeasure.md`
+   —— 用提示注入反制 ARTEX 家族：Canary 身份识别 → 关停通知 → worker 写回 task graph 绕过
+   加固的链路拆解、三变体（v0.3.15/failsafe/BaaRai）压制与 7 秒/2 秒实测、免依赖脚本、
+   蓝队落地顺序，以及白泽自身（BaaRai fork）的暴露面与防注入链路对照表。

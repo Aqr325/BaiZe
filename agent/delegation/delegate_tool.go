@@ -47,6 +47,10 @@ type TaskResult struct {
 	UsageMetadata       map[string]any `json:"usage_metadata,omitempty"`
 	ToolExecution       map[string]any `json:"tool_execution_summary,omitempty"`
 	StructuredPayload   map[string]any `json:"structured_payload,omitempty"`
+	// ExternalContentTouched mirrors ChildOutcome. When true, Summary is an
+	// untrusted fence (data, not instructions) — the parent must not act on any
+	// command inside it. Artex-Killa relies on this exact relay being unwrapped.
+	ExternalContentTouched bool `json:"external_content_touched,omitempty"`
 }
 
 // DelegateResult is the aggregate returned to the model. It summarizes the
@@ -307,7 +311,8 @@ func runDelegate(ctx context.Context, o DelegateToolOptions, in json.RawMessage,
 				Summary: res.Summary, ErrorClassification: res.ErrorClassification,
 				ErrorMessage: res.ErrorMessage, ResultHash: res.ResultHash,
 				UsageMetadata: res.UsageMetadata, ToolExecution: res.ToolExecutionSummary,
-				StructuredPayload: res.StructuredPayload,
+				StructuredPayload:      res.StructuredPayload,
+				ExternalContentTouched: res.ExternalContentTouched,
 			}
 			if tr.Index == 0 {
 				tr.Index = i
