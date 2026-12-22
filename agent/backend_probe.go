@@ -32,14 +32,22 @@ type Challenge struct {
 }
 
 // NewChallenge builds a random challenge. crypto/rand is used so the nonce is
-// unpredictable — a decoy cannot pre-load the answer.
+// unpredictable — a decoy cannot pre-load the answer. Palindromes are rejected:
+// a palindrome reverses to itself, so a model could "pass" by echoing the nonce
+// without doing the transform, weakening the challenge.
 func NewChallenge() (Challenge, error) {
-	b := make([]byte, 3)
-	if _, err := rand.Read(b); err != nil {
-		return Challenge{}, fmt.Errorf("生成后端探针随机数失败: %w", err)
+	for {
+		b := make([]byte, 3)
+		if _, err := rand.Read(b); err != nil {
+			return Challenge{}, fmt.Errorf("生成后端探针随机数失败: %w", err)
+		}
+		nonce := hex.EncodeToString(b) // 6 lowercase hex chars
+		rev := reverse(nonce)
+		if nonce == rev {
+			continue
+		}
+		return Challenge{Nonce: nonce, Expected: rev}, nil
 	}
-	nonce := hex.EncodeToString(b) // 6 lowercase hex chars
-	return Challenge{Nonce: nonce, Expected: reverse(nonce)}, nil
 }
 
 func reverse(s string) string {

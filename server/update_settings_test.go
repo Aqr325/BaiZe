@@ -32,6 +32,7 @@ func TestUpdateSettingsHTTPPersistence(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := New(ctx, m, dir, dir, dir)
+	defer s.Close() // 排空 restoreTaskRuntimes 派生的 worker，避免 TempDir RemoveAll 撞写盘
 	token, err := signJWT(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)

@@ -123,6 +123,7 @@ func TestWorkerPoolSettingsRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	defer s.Close() // 排空 restoreTaskRuntimes 派生的 worker，避免 TempDir RemoveAll 撞写盘
 	// restoreTaskRuntimes 会为库里每个恢复的任务派生 engine worker（写 m.dir，即 001）。
 	// 上面的 defer cancel() 只让 ctx 失效，并不等 worker 真正退出——TempDir 清理时它们
 	// 还在写 001，RemoveAll 报 "directory not empty"。这里显式排空（带超时兜底，避免某个

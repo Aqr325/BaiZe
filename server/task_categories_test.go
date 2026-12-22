@@ -22,6 +22,7 @@ func TestTaskCategoryBatchRoute(t *testing.T) {
 
 	td := t.TempDir()
 	s := New(context.Background(), m, td, td, td)
+	defer s.Close() // 排空 restoreTaskRuntimes 派生的 worker，避免 TempDir RemoveAll 撞写盘
 	h := s.Handler()
 	token, err := signJWT(s.jwtKey)
 	if err != nil {

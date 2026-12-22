@@ -53,6 +53,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 	}
 
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	defer s.Close() // 排空 restoreTaskRuntimes 派生的 worker，避免 TempDir RemoveAll 撞写盘
 	token, err := signJWT(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)

@@ -168,14 +168,18 @@ type Server struct {
 
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
-	archiveWake       chan struct{}
-	archiveWG         sync.WaitGroup
-	credentialWake    chan struct{}
-	proxyReconnect    proxyReconnectSupervisor
-	proxyPoolWake     chan struct{}
-	proxyPoolWG       sync.WaitGroup
-	proxyPoolProbeSem chan struct{}
-	proxyPoolTickMu   sync.Mutex
+	archiveWake    chan struct{}
+	archiveWG      sync.WaitGroup
+	credentialWake chan struct{}
+	proxyReconnect proxyReconnectSupervisor
+	proxyPoolWake  chan struct{}
+	proxyPoolWG    sync.WaitGroup
+	// proxySupervisorCancel stops the proxy-pool supervisor on Close() even when
+	// New() was given a non-cancellable context (e.g. context.Background() in
+	// tests). Without it, Close()'s proxyPoolWG.Wait() would block forever.
+	proxySupervisorCancel context.CancelFunc
+	proxyPoolProbeSem     chan struct{}
+	proxyPoolTickMu       sync.Mutex
 	// proxyProbe is injectable for deterministic reconnect race tests. Production
 	// servers leave it nil and use probeEgress directly.
 	proxyProbe func(context.Context, string, string, []string, time.Duration) egressProbeResult
@@ -400,7 +404,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.ensureProxySupervisor()
 	// 同步捕获：若把 s.ctx 放在 go 语句内的闭包里读，会迟到——测试用 New(已取消 ctx)
 	// 起服后改写 s.ctx，迟到的读会拿到活 ctx（不会退出）并与改写并发（DATA RACE）。
-	proxyCtx := s.ctx
+	proxyCtx, cancelProxy := context.WithCancel(s.ctx)
+	s.proxySupervisorCancel = cancelProxy
 	s.proxyPoolWG.Add(1)
 	go func() { defer s.proxyPoolWG.Done(); s.runProxyPoolSupervisor(proxyCtx) }()
 	go s.reconcileConcurrency()
@@ -431,6 +436,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 func (s *Server) Close() {
 	if s == nil {
 		return
+	}
+	// Stop the proxy supervisor ourselves: New() may have been given a
+	// non-cancellable context (tests use context.Background()), in which case
+	// Waiting on proxyPoolWG without cancelling would block forever.
+	if s.proxySupervisorCancel != nil {
+		s.proxySupervisorCancel()
 	}
 	s.proxyPoolWG.Wait()
 	if s.engine == nil {
