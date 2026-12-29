@@ -1194,7 +1194,24 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 	}
 	// 动作分级门禁（§5/§7.2）：爆炸半径预算 + 死循环检测。独立安全层，不论 Fence
 	// 是否激活都对高危动作生效——A4 恒拒、A3/A2 额度耗尽即停、同指纹循环熔断。
-	g.SetActionBudget(guard.NewActionBudget(guard.DefaultActionBudgetA2, guard.DefaultActionBudgetA3))
+	// 12-28 真题实测教训：默认 A2=5 / A3=1 是「面向真实生产目标防爆炸半径」的经验值，
+	// 放到 CTF 解题会当场掐死解题——worker 解一道附件逆向题要 unzip(A2)+写脚本(A2)+
+	// 反复改脚本(A2)+chmod(A3)，5 次写额度在 77 秒内耗尽，之后每一条写文件/解压都被
+	// hook 拦成 "动作分级预算耗尽"，模型只能停工交白卷。改为 env 可调（负数=关闭该级
+	// 门禁，A4 恒拒不受影响；缺省仍 5/1 保持原安全语义）：
+	//   BAIZE_ACTION_BUDGET_A2 / BAIZE_ACTION_BUDGET_A3
+	actA2, actA3 := guard.DefaultActionBudgetA2, guard.DefaultActionBudgetA3
+	if v := strings.TrimSpace(os.Getenv("BAIZE_ACTION_BUDGET_A2")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			actA2 = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("BAIZE_ACTION_BUDGET_A3")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			actA3 = n
+		}
+	}
+	g.SetActionBudget(guard.NewActionBudget(actA2, actA3))
 	g.SetLoopDetector(guard.NewLoopDetector(guard.DefaultLoopWindow, guard.DefaultLoopThreshold, nil))
 	// P1 四阶段证据：记录每次副作用提交的权威结果（operation_id → ok/failed/unknown）。
 	// 引擎在 model_error 重试前查询——结果未知则不盲重试（超时/取消/响应丢失时

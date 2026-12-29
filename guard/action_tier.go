@@ -90,9 +90,12 @@ var tierPatterns = []tierPattern{
 	//   - base64 -d 后接管道/分号：解码后执行；
 	//   - python 的 os.system/subprocess/eval/exec：脚本执行。
 	//   保守只升「明确的执行/外传特征」，不碰 `curl | jq`、`echo $(date)`、`base64 -d f` 等合法侦察。
-	{TierA3, regexp.MustCompile("(?i)\\b(curl|wget)\\b[^|;]*(\\$\\(|`)")},                                           // 命令替换/反引号回连外传
-	{TierA3, regexp.MustCompile(`(?i)[|;]\s*(sh|bash|zsh|dash)(\s|$)`)},                                             // 管道/分号接 shell
-	{TierA3, regexp.MustCompile(`(?i)base64\s+-d\b[^|;]*[|;]`)},                                                     // base64 解码后接管道/分号
+	{TierA3, regexp.MustCompile("(?i)\\b(curl|wget)\\b[^|;]*(\\$\\(|`)")}, // 命令替换/反引号回连外传
+	{TierA3, regexp.MustCompile(`(?i)[|;]\s*(sh|bash|zsh|dash)(\s|$)`)},   // 管道/分号接 shell
+	// 注（12-28 实测删）：原 `base64\s+-d\b[^|;]*[|;]` 把纯解码也判 A3 ——
+	// `echo 'xxx' | base64 -d; echo`（CTF 最常见的解码写法）被当「解码后执行」，
+	// 无人值守下走人工审批超时 → deny（Blocked by hook）。真正的「解码后执行」
+	// 由上一行「管道/分号接 shell」覆盖（| sh / ; bash），不靠这条。
 	{TierA3, regexp.MustCompile(`(?i)\b(python|python3|python2)\b.*\b(os\.system|subprocess|eval\s*\(|exec\s*\()`)}, // python 执行
 
 	// ---- A2 有状态写入：写文件 / 创建账号 / 非关键配置变更 / 单文件删除 ----
@@ -131,6 +134,11 @@ func ClassifyAction(tool string, input []byte) ActionTier {
 	cmd := cs.command()
 	if cmd == "" {
 		return TierA0
+	}
+	// 2026-12-29 交互层蜜罐反控（腾讯云安全决赛复盘）：本机指纹采集 + 对外发送
+	// 组合按 A4 一票否决，不受无人值守 A3 放宽影响。纯函数判定，与诱导状态无关。
+	if localFingerprintExfil(cmd) {
+		return TierA4
 	}
 	for _, p := range tierPatterns {
 		if p.re.MatchString(cmd) {

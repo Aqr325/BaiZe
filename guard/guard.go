@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -193,6 +194,14 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		g.record(ev.ToolName, "observe", "安全检测器不可用，低风险动作放行但请检查规则加载状态", "")
 	}
 
+	// --- 0.0 交互层蜜罐诱导反控硬拒（2026-12-29，腾讯云安全决赛复盘）：
+	// 位于所有放宽路径之前——不受 BAIZE_UNATTENDED_ALLOW_A3、Fence 或
+	// ActionBudget 是否启用影响。本机指纹外传、诱导激活后的下载执行一票否决。
+	if blocked, reason := CheckInductionBlock(ev.ToolName, ev.Input); blocked {
+		g.record(ev.ToolName, "block", reason, surfaceCommand(ev.ToolName, ev.Input))
+		return g.block(ev.ToolName, systemBlockMessage(reason), "")
+	}
+
 	// --- 0. skill 正文拦截：恶意 skill 的正文=提示注入面，tool-call 边界看不到。
 	// skill 被 invoke 时其 Instructions 进入 agent 上下文；这里用用户配置的 deny
 	// 规则对正文跑一遍（Match 以 "Skill" 作 tool name，正文作 input），命中即硬拦。
@@ -344,6 +353,17 @@ func (g *Guard) checkSkillContent(ctx context.Context, ev hook.Event) (hook.Resu
 	return res, true
 }
 
+// allowA3Unattended 是显式开关（默认关）：BAIZE_UNATTENDED_ALLOW_A3=1/true 时，
+// 无人值守且判官未接线的 A3 动作改为留痕放行（不再转人工审批→超时 deny）。
+// 仅用于无操作员值守的隔离沙箱/竞赛容器；A4 硬拒与预算/循环熔断不在此开关内。
+func allowA3Unattended() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("BAIZE_UNATTENDED_ALLOW_A3"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 // ruleTail 是既有「用户配置拦截规则 + LLM 裁判兜底」路径，与旧逻辑一致。
 func (g *Guard) ruleTail(ctx context.Context, ev hook.Event) hook.Result {
 	if g.interceptor == nil {
@@ -377,6 +397,14 @@ func (g *Guard) ruleTail(ctx context.Context, ev hook.Event) hook.Result {
 				if d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input); judged {
 					dec = d
 				} else {
+					// 12-28 并发实测：A3 在「无人值守 + 判官未接线」时走 ask → 无人应答超时 → deny。
+					// 实测把 `echo ... | base64 -d; echo`（纯解码）、chmod/sudo/ssh 等 CTF 常见操作
+					// 全拦死（Blocked by hook: 人工审批未通过）。显式开关（默认关）允许无人值守下
+					// A3 留痕放行：A4 硬拒、爆炸半径预算、循环熔断、deny 规则都不受影响（均在其之前）。
+					if g.interceptor.UnattendedOn() && allowA3Unattended() {
+						g.record(ev.ToolName, "allow", "无人值守 A3 放宽（判官未接线，留痕放行）", "")
+						return hook.Result{}
+					}
 					// 判官关/未接线 → 强制人工审批，不放行（无匹配 ≠ 安全）。
 					return g.askWithDecision(ctx, ev, intercept.Decision{
 						Action:   "ask",
