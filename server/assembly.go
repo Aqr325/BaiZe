@@ -244,7 +244,9 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		}
 
 		// Skill meta-tool: on load, unlock the skill's MCPs and reveal their names
-		// (the ones not already in the global block).
+		// (the ones not already in the global block). The description carries a
+		// direction-routing index (RedCat-style grouping) so the model can pick
+		// the relevant skill group for the task instead of scanning the full list.
 		if reg != nil {
 			reg.OnInvoke = func(s skill.Skill) string {
 				unlockSkill(s.Name)
@@ -262,7 +264,11 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			// so the run's task/session ids ride in on the ctx (agent.RunInfo). Read it
 			// once here — this closure is rebuilt per run, so the captured value always
 			// belongs to this run.
-			extra = append(extra, meterSkillTool(reg.Tool(), pg, reg, a.Key, agent.RunInfoFrom(ctx)))
+			skillTool := reg.Tool()
+			if idx := skillDirectionIndex(reg.List()); idx != "" {
+				skillTool = agent.DecorateTool(skillTool, skillTool.Description()+"\n\n"+idx, skillTool.InputSchema())
+			}
+			extra = append(extra, meterSkillTool(skillTool, pg, reg, a.Key, agent.RunInfoFrom(ctx)))
 		}
 
 		// host tools (traffic / orchestration / custom) — added to every agent's base;

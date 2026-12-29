@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/tlsidentity"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -27,7 +28,7 @@ func deepSeekTools(opts WebSearchOpts) []actool.CoreTool {
 	client := &http.Client{Timeout: 30 * time.Second}
 	if proxy := strings.TrimSpace(opts.Proxy); proxy != "" {
 		if parsed, err := url.Parse(proxy); err == nil && parsed.Scheme != "" && parsed.Host != "" {
-			client.Transport = &http.Transport{Proxy: http.ProxyURL(parsed)}
+			client.Transport = tlsidentity.BrowserTransport(&http.Transport{Proxy: http.ProxyURL(parsed)})
 		} else {
 			return nil
 		}
@@ -53,7 +54,7 @@ func DeepSeekSearchProbe(ctx context.Context, key, proxy, query string, count in
 		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 			return 0, fmt.Errorf("invalid search proxy URL")
 		}
-		client.Transport = &http.Transport{Proxy: http.ProxyURL(parsed)}
+		client.Transport = tlsidentity.BrowserTransport(&http.Transport{Proxy: http.ProxyURL(parsed)})
 	}
 	body, _ := json.Marshal(map[string]any{"query": query, "count": count})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, deepSeekToolsURL+"search", strings.NewReader(string(body)))

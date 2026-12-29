@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/tlsidentity"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -86,7 +87,7 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			for k, v := range a.Headers {
 				req.Header.Set(k, v)
 			}
-			client := &http.Client{
+			client := tlsidentity.ApplyClient(&http.Client{
 				Timeout: time.Duration(to) * time.Second,
 				CheckRedirect: func(r *http.Request, via []*http.Request) error {
 					if len(via) >= 10 {
@@ -94,7 +95,7 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 					}
 					return nil
 				},
-			}
+			})
 			resp, err := client.Do(req)
 			if err != nil {
 				return actool.Errorf("request failed: " + err.Error()), nil

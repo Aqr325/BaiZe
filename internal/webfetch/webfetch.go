@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/internal/httpidentity"
+	"github.com/Autumn-27/artex/internal/tlsidentity"
 	actool "github.com/Autumn-27/norma/tool"
 	"golang.org/x/net/html"
 )
@@ -199,7 +200,7 @@ func newFetchClient(cfg actool.WebFetchConfig) *http.Client {
 	// IP 与解析后 IP，覆盖 302 到元数据的绕过。direct 回退 client 也经此构造，
 	// 守卫自动生效。
 	return &http.Client{
-		Transport: tr,
+		Transport: tlsidentity.BrowserTransport(tr),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > maxFetchRedirects {
 				return fmt.Errorf("webfetch: 重定向超过 %d 跳，拒绝", maxFetchRedirects)
