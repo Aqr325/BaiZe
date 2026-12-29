@@ -65,7 +65,10 @@ const opsecPromptBlock = `【OPSEC 准则（硬约束，仅次于授权范围和
 - 不得使用 -k、--ignore-https-errors、verify=False 等方式绕过证书校验；平台代理 CA 已配置时应正常验证。
 - 不得批量并发、快速循环、无节制重试、端口横扫、目录爆破或大规模扫描；遇到限速、验证码、WAF 或异常响应时立即停止当前方向，不得通过更换 UA 继续当前方向。
 - OPSEC 不扩大授权范围；目标、主机、端口、路径或账号不在授权范围内时不得访问。
-- 请求和响应是否留痕由平台代理和浏览器负责；不要额外复制完整请求头、Cookie 或响应正文。`
+- 请求和响应是否留痕由平台代理和浏览器负责；不要额外复制完整请求头、Cookie 或响应正文。
+- 构造攻击载荷时不得照抄教科书示例或公开 PoC：必须针对目标技术栈、参数命名习惯与错误信息做定制变形，剥离 PoC 中的作者注释、GitHub 链接与示例域（example.com / test.local / 127.0.0.1），并在单次请求内统一编码方式（不得混用 URL 编码、大小写变形与 Unicode 转义）。
+- 探索应做价值判断与剪枝：探测后判断哪些方向值得深挖，放弃无价值方向，优先深入高价值线索；不做"二十个方向都试几步"的信号驱动全覆盖，避免呈现机器特有的宽浅路径树。
+- 响应极慢（如超过 10 秒仍无完整响应）、逐字节滴灌返回、或"未定义路径返回 200 + 空内容"这类异常时，判定为 tarpit / 蜜罐诱饵，立即放弃该方向并记录，不得继续等待或重试。`
 
 // vulnIntelPromptBlock is code-owned (like opsecPromptBlock): appended after the
 // DB-editable body so a user prompt edit cannot silently disable vulnerability-

@@ -16,10 +16,12 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/httpidentity"
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
 	goflags "github.com/projectdiscovery/goflags"
+	"github.com/projectdiscovery/httpx/common/customheader"
 	"github.com/projectdiscovery/httpx/runner"
 	katanaengine "github.com/projectdiscovery/katana/pkg/engine/standard"
 	katanaoutput "github.com/projectdiscovery/katana/pkg/output"
@@ -282,6 +284,10 @@ func (e *Engine) doHTTP(id int64, rawURL string) {
 			e.recordHTTP(r)
 		},
 	}
+	// 覆盖 httpx 默认工具 UA（"httpx - Open-source project (...)"）为随机浏览器
+	// UA：httpx 的 SetCustomHeaders 在默认 User-Agent 之后应用，会覆盖它，所以
+	// 目标不会看到工具链标识（第五章工具链指纹规避）。
+	options.CustomHeaders = customheader.CustomHeaders{"User-Agent: " + httpidentity.UserAgent()}
 	if p := e.liveProxy(); p != "" {
 		options.Proxy = p
 	}
@@ -350,6 +356,8 @@ func (e *Engine) doCrawl(id int64, rawURL string) {
 			})
 		},
 	}
+	// 覆盖 katana 默认 UA 为随机浏览器 UA，避免暴露爬虫工具链标识（第五章）。
+	opts.CustomHeaders = goflags.StringSlice{"User-Agent: " + httpidentity.UserAgent()}
 	if p := e.liveProxy(); p != "" {
 		opts.Proxy = p
 	}

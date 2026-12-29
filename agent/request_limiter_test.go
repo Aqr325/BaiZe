@@ -444,3 +444,62 @@ func TestProviderRateLimitPublicFactory(t *testing.T) {
 		}
 	}
 }
+
+// TestJitterDelayBreaksMetronomic verifies the jitter lifts the interval CV
+// above the ~0.35 "machine heartbeat" threshold used by metronomic rate
+// detectors, without making the limiter unusably slow or ever producing a
+// negative wait. This is the anti-fingerprint guarantee: a fixed rate limit
+// must not read as a metronome.
+func TestJitterDelayBreaksMetronomic(t *testing.T) {
+	const n = 20000
+	var sum, sumSq float64
+	for i := 0; i < n; i++ {
+		x := float64(jitterDelay(time.Second)) / float64(time.Second)
+		sum += x
+		sumSq += x * x
+	}
+	mean := sum / n
+	variance := sumSq/n - mean*mean
+	cv := math.Sqrt(variance) / mean
+	t.Logf("jitter mean=%.3f cv=%.3f (want cv>0.35, mean 0.8-1.6)", mean, cv)
+	if cv < 0.35 {
+		t.Fatalf("jitter cv=%.3f, want > 0.35 (still reads as metronomic)", cv)
+	}
+	if cv > 1.5 {
+		t.Fatalf("jitter cv=%.3f too high (would be unusably slow)", cv)
+	}
+	if mean < 0.8 || mean > 1.6 {
+		t.Fatalf("jitter mean=%.3f, want ~1.13 (0.8-1.6)", mean)
+	}
+	// A positive wait must never be shortened to zero or negative.
+	for i := 0; i < 1000; i++ {
+		if d := jitterDelay(50 * time.Millisecond); d <= 0 {
+			t.Fatalf("jitterDelay(50ms) = %v, want > 0", d)
+		}
+	}
+}
+
+// TestJitterEnabledFlag verifies the env kill-switch (for deterministic
+// benchmarks) and the default-on behavior.
+func TestJitterEnabledFlag(t *testing.T) {
+	cases := []struct {
+		env  string
+		want bool
+	}{
+		{"", true},
+		{"1", true},
+		{"true", true},
+		{"on", true},
+		{"yes", true},
+		{"0", false},
+		{"off", false},
+		{"false", false},
+		{"no", false},
+	}
+	for _, tc := range cases {
+		t.Setenv("ARTEX_REQUEST_JITTER", tc.env)
+		if got := jitterEnabled(); got != tc.want {
+			t.Errorf("jitterEnabled(%q) = %v, want %v", tc.env, got, tc.want)
+		}
+	}
+}

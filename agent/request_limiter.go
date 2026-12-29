@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +25,35 @@ type RequestLimiter struct {
 type requestWindow struct {
 	period time.Duration
 	limit  float64
+}
+
+// jitterEnabled reports whether request-interval jitter is on (default on).
+// ARTEX_REQUEST_JITTER=off|0|false disables it for deterministic benchmarks.
+func jitterEnabled() bool {
+	v := strings.TrimSpace(os.Getenv("ARTEX_REQUEST_JITTER"))
+	switch strings.ToLower(v) {
+	case "", "1", "true", "on", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// jitterDelay multiplies a waiting delay by a lognormal factor (μ=0, σ=0.5).
+// A fixed rate limit otherwise spaces requests at an exact beat, which a
+// defender reads as a machine heartbeat (low CV, metronomic). The lognormal
+// factor gives the resulting interval distribution a coefficient of variation
+// ≈ sqrt(e^σ²−1) ≈ 0.53, comfortably above the 0.35 machine threshold, with a
+// long tail that mimics occasional "thinking" pauses. Mean factor is
+// e^(σ²/2) ≈ 1.13 — the limiter runs ~13% slower on average, a fair price
+// for losing the heartbeat fingerprint. Never returns a value that shortens
+// the wait below zero (delay is already > 0 here).
+func jitterDelay(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	factor := math.Exp(0.5 * rand.NormFloat64())
+	return time.Duration(float64(d) * factor)
 }
 
 func (l *RequestLimiter) configure(perSecond, perMinute float64) error {
@@ -103,6 +135,13 @@ func (l *RequestLimiter) wait(ctx context.Context) error {
 					delay = d
 				}
 			}
+		}
+		// Jitter the wait so a fixed rate limit does not read as a metronomic
+		// heartbeat. Only when we are actually rate-limited (delay > 0); when
+		// the limiter is not the bottleneck the interval is already set by the
+		// preceding HTTP round-trip time, which varies naturally.
+		if delay > 0 && jitterEnabled() {
+			delay = jitterDelay(delay)
 		}
 		if delay <= 0 {
 			l.sent = append(l.sent, now)

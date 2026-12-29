@@ -18,6 +18,10 @@ const landlockProbeEnv = "BAIZE_TEST_LANDLOCK_PROBE"
 // agent test suite so cross-package DELETE cleanup races with db/server
 // packages are avoided when running `go test ./...`.
 func TestMain(m *testing.M) {
+	// 测试套件需要确定性时序（限速窗口断言精确间隔）；生产默认开启请求间隔
+	// 抖动（anti-metronomic 反指纹），测试进程统一关闭，避免随机化破坏窗口
+	// 断言。jitterDelay 的 CV 与 env 开关单独有专项测试覆盖，不受此处影响。
+	_ = os.Setenv("ARTEX_REQUEST_JITTER", "off")
 	// self-reexec 沙箱子进程分发（与 cmd/baize main 一致）：Linux 的
 	// platformSandboxPrepare 把 Bash 命令包成 [exe __sandbox__ -- <原cmd>]，
 	// re-exec 的是「当前可执行文件」。测试二进制（agent.test）没有 baize 的
