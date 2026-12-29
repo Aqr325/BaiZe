@@ -41,8 +41,8 @@ export const auth = {
       // base64url → base64
       const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
       // 显示名固定为「白泽」（品牌名）；JWT sub 仅作为真实登录用户名保留，
-      // 不参与展示——旧 token 的 sub=ARTEX 不影响右上角显示名。
-      const username: string = payload.sub ?? "ARTEX";
+      // 不参与展示——旧 token 的 sub 不影响右上角显示名。
+      const username: string = payload.sub ?? "baize";
       return {
         id: "1",
         name: "白泽",

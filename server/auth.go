@@ -31,7 +31,10 @@ const (
 	// loginUsername 是默认登录用户名，可从 DB settings(auth_username) 覆盖。
 	// 提常量而不是散在 handler 里的字符串字面量：它同时被时序侧信道防护用到，
 	// 散字面量容易改漏一处造成不一致。
-	loginUsername = "ARTEX"
+	// 默认取 "baize" 而非 "ARTEX"：agentic-attack-detections 把登录名固定为
+	// "ARTEX" 当作控制台 Shodan 指纹（frameworks/artex 控制台特征），默认改中性
+	// 消掉该信号；既有部署已在 settings(auth_username) 覆盖的不受影响。
+	loginUsername = "baize"
 
 	// authUserKey 允许部署方覆盖登录用户名（如改 "baize" 避免暴露 ARTEX 指纹）。
 	// 未设置时回退到 loginUsername 常量。

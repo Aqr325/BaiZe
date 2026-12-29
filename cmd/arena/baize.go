@@ -31,11 +31,11 @@ func NewBaize(base string) *Baize {
 }
 
 // Auth 完成白泽认证：status 检查是否已初始化，未初始化则 init 设密码，
-// 最后 login 拿 JWT token。username 为空时用默认 "ARTEX"。
+// 最后 login 拿 JWT token。username 为空时用默认 "baize"。
 // 认证失败返回错误；成功后本客户端所有请求自动携带 Bearer token。
 func (b *Baize) Auth(ctx context.Context, username, password string) error {
 	if username == "" {
-		username = "ARTEX"
+		username = "baize"
 	}
 	if password == "" {
 		return fmt.Errorf("白泽管理员密码不能为空（-baize-pass 或 BAIZE_ADMIN_PASSWORD）")

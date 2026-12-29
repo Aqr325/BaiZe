@@ -443,7 +443,7 @@ func (b *KubernetesBackend) Recover(ctx context.Context) (int, error) {
 	}
 	svcIP := map[string]string{}
 	for _, s := range svcs.Items {
-		if h := s.Metadata.Labels[LabelTaskHash]; s.Metadata.Name == "artex-p-"+h && net.ParseIP(s.Spec.ClusterIP) != nil {
+		if h := s.Metadata.Labels[LabelTaskHash]; s.Metadata.Name == "baize-p-"+h && net.ParseIP(s.Spec.ClusterIP) != nil {
 			svcIP[h] = s.Spec.ClusterIP
 		}
 	}
@@ -642,7 +642,7 @@ func (b *KubernetesBackend) workerPodObj(name string, kt *kubeTask) map[string]a
 		"name":            kubeWorkerName,
 		"image":           b.cfg.WorkerImage,
 		"imagePullPolicy": b.cfg.ImagePullPolicy,
-		"command":         []string{"/usr/local/bin/artex-exec-wrap", "--init"},
+		"command":         []string{"/usr/local/bin/baize-exec-wrap", "--init"},
 		"workingDir":      "/workspace",
 		"env":             env,
 		"securityContext": ctrSec,
@@ -1061,15 +1061,15 @@ func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh stri
 	name := func(prefix string) string { return prefix + kt.hash }
 
 	// Policies first: a pod must never run before its isolation exists.
-	if err := b.applyPolicy(ctx, b.workerPolicyObj(name("artex-w-"), kt)); err != nil {
+	if err := b.applyPolicy(ctx, b.workerPolicyObj(name("baize-w-"), kt)); err != nil {
 		return fmt.Errorf("worker network policy: %w", err)
 	}
-	if err := b.applyPolicy(ctx, b.proxyPolicyObj(name("artex-p-"), kt, scopeCIDRs)); err != nil {
+	if err := b.applyPolicy(ctx, b.proxyPolicyObj(name("baize-p-"), kt, scopeCIDRs)); err != nil {
 		return fmt.Errorf("proxy network policy: %w", err)
 	}
 
 	if kt.proxyIP == "" {
-		svcName := name("artex-p-")
+		svcName := name("baize-p-")
 		err := b.create(ctx, "services", b.proxyServiceObj(svcName, kt), nil)
 		if err != nil && !isKubeStatus(err, http.StatusConflict) {
 			return fmt.Errorf("proxy service: %w", err)
@@ -1111,14 +1111,14 @@ func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh stri
 	var created kubePod
 	if !keepProxy {
 		kt.scopeHash = sh
-		n := kubePodName("artex-p-", kt.hash, kt.proxyPod)
+		n := kubePodName("baize-p-", kt.hash, kt.proxyPod)
 		if err := b.create(ctx, "pods", b.proxyPodObj(n, kt, scopeDomains, scopeCIDRs), &created); err != nil {
 			return fmt.Errorf("create proxy pod: %w", err)
 		}
 		kt.proxyPod, kt.proxyUID = n, created.Metadata.UID
 	}
 	if !keepWorker {
-		n := kubePodName("artex-w-", kt.hash, kt.workerPod)
+		n := kubePodName("baize-w-", kt.hash, kt.workerPod)
 		if err := b.create(ctx, "pods", b.workerPodObj(n, kt), &created); err != nil {
 			return fmt.Errorf("create worker pod: %w", err)
 		}
@@ -1147,7 +1147,7 @@ func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh stri
 func (b *KubernetesBackend) waitNetworkReady(ctx context.Context, kt *kubeTask) error {
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.PodReadyTimeout)
 	defer cancel()
-	wrap := []string{"/usr/local/bin/artex-exec-wrap", "8000", "--", "bash", "-c"}
+	wrap := []string{"/usr/local/bin/baize-exec-wrap", "8000", "--", "bash", "-c"}
 	workerProbe := append(slices.Clone(wrap), fmt.Sprintf("exec 3<>/dev/tcp/%s/%d", kt.proxyIP, DefaultProxyPort))
 	proxyProbe := []string{"getent", "hosts", "kubernetes.default.svc"}
 	deny := func(targets string) string {
@@ -1193,7 +1193,7 @@ esac; done; echo ` + kubeProbeBlocked
 
 // kubeExecArgv builds the exec argv. Kubernetes exec has no working-directory or
 // environment options, so env(1) applies both before handing off to
-// artex-exec-wrap. It starts from an empty environment (-i): kubelet injects
+// baize-exec-wrap. It starts from an empty environment (-i): kubelet injects
 // KUBERNETES_SERVICE_* into every container whatever enableServiceLinks says, and
 // the command must see exactly what DockerBackend gives it: the request's
 // variables plus the worker base env. The base env comes last so it wins even
@@ -1214,11 +1214,11 @@ func kubeExecArgv(req ExecRequest, proxyIP string) []string {
 	for _, kv := range workerBaseEnv(proxyIP) {
 		out = append(out, kv[0]+"="+kv[1])
 	}
-	out = append(out, "/usr/local/bin/artex-exec-wrap", strconv.Itoa(req.TimeoutMS), "--")
+	out = append(out, "/usr/local/bin/baize-exec-wrap", strconv.Itoa(req.TimeoutMS), "--")
 	return append(out, req.Argv...)
 }
 
-// Exec runs req.Argv inside the task's worker pod through artex-exec-wrap.
+// Exec runs req.Argv inside the task's worker pod through baize-exec-wrap.
 func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error) {
 	if err := kubeTaskID(taskID); err != nil {
 		return ExecResponse{}, err
@@ -1241,7 +1241,7 @@ func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecReq
 		// The command may still run (cancelled, stream broken, read limit hit).
 		return ExecResponse{}, errors.Join(err, b.killWorker(context.WithoutCancel(ctx), taskID, kt.workerUID))
 	}
-	// Same rule as DockerBackend: artex-exec-wrap exits 124 when it enforces
+	// Same rule as DockerBackend: baize-exec-wrap exits 124 when it enforces
 	// timeout_ms, but the command can exit 124 itself. Only the wrapper's timeout
 	// takes timeout_ms or longer. Its process-group kill misses setsid and
 	// double-fork descendants, so kill every worker-uid process (or the pod).
@@ -1262,7 +1262,7 @@ func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecReq
 }
 
 // Kill terminates every worker-uid process in the task's worker pod (PID 1 excluded)
-// with artex-exec-wrap --kill-uid. If that fails, the worker pod is deleted so no
+// with baize-exec-wrap --kill-uid. If that fails, the worker pod is deleted so no
 // process survives; /workspace stays on the volume for the next exec.
 func (b *KubernetesBackend) Kill(ctx context.Context, taskID string) error {
 	if err := kubeTaskID(taskID); err != nil {
@@ -1289,7 +1289,7 @@ func (b *KubernetesBackend) killWorker(ctx context.Context, taskID, uid string) 
 	}
 	kctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, _, _, code, err := b.podExec(kctx, kt.workerPod, []string{"/usr/local/bin/artex-exec-wrap", "--kill-uid", strconv.Itoa(WorkerUID)}, 4096)
+	_, _, _, code, err := b.podExec(kctx, kt.workerPod, []string{"/usr/local/bin/baize-exec-wrap", "--kill-uid", strconv.Itoa(WorkerUID)}, 4096)
 	if err == nil && code == 0 {
 		return nil
 	}

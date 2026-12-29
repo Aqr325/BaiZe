@@ -25,7 +25,7 @@ type fakeKubeAPI struct {
 
 	mu    sync.Mutex
 	objs  map[string]map[string]map[string]any // kind -> name -> object
-	ops   []string                             // "create pods/artex-w-..." in order
+	ops   []string                             // "create pods/baize-w-..." in order
 	execs [][]string                           // argv of every exec
 	// container of every exec, parallel to execs
 	execContainers []string

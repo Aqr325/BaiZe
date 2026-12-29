@@ -23,8 +23,8 @@ RUN set -eux; \
     chown -R 10001:10001 /workspace /home/exec; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
-COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
-RUN chmod 0755 /usr/local/bin/artex-exec-wrap
+COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/baize-exec-wrap
+RUN chmod 0755 /usr/local/bin/baize-exec-wrap
 
 USER 10001:10001
 WORKDIR /workspace

@@ -28,11 +28,11 @@ const (
 
 	DefaultRunnerURL     = "http://artex-runner:8789"
 	DefaultRunnerAddr    = ":8789"
-	DefaultWorkerImage   = "artex-worker:local"
-	DefaultProxyImage    = "artex-egress-proxy:local"
+	DefaultWorkerImage   = "baize-worker:local"
+	DefaultProxyImage    = "baize-egress-proxy:local"
 	DefaultWorkspaceRoot = "/app/data/tasks"
 	DefaultAuditRoot     = "/app/data/egress-audit"
-	DefaultTaskNetPrefix = "artex-task-"
+	DefaultTaskNetPrefix = "baize-task-"
 	DefaultEgressNet     = "egress-net"
 
 	DefaultProxyPort = 3128

@@ -19,7 +19,7 @@ export default function LoginPage() {
   const { t } = useTranslation();
   const router = useRouter();
   const [password, setPassword] = useState("");
-  const [username, setUsername] = useState("ARTEX");
+  const [username, setUsername] = useState("baize");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -60,12 +60,12 @@ export default function LoginPage() {
       })
       .catch(() => setError("auth.backendUnavailable"))
       .finally(() => setChecking(false));
-    // 登录用户名可从后端配置覆盖（默认 ARTEX），登录前读取用于展示与提交。
+    // 登录用户名可从后端配置覆盖（默认 baize），登录前读取用于展示与提交。
     api
       .authConfig()
       .then((cfg) => setUsername(cfg.username))
       .catch(() => {
-        /* 读取失败保留默认 ARTEX，登录接口仍会校验 */
+        /* 读取失败保留默认 baize，登录接口仍会校验 */
       });
   }, [router]);
 

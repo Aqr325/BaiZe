@@ -32,7 +32,7 @@ export function ChangePasswordDialog({
   const [newPassword, setNewPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [saving, setSaving] = React.useState(false);
-  const [username, setUsername] = React.useState("ARTEX");
+  const [username, setUsername] = React.useState("baize");
 
   // reset fields whenever the dialog closes
   React.useEffect(() => {
@@ -41,12 +41,12 @@ export function ChangePasswordDialog({
       setNewPassword("");
       setConfirmPassword("");
     } else {
-      // 登录用户名可从后端配置覆盖（默认 ARTEX），打开时读取用于展示。
+      // 登录用户名可从后端配置覆盖（默认 baize），打开时读取用于展示。
       api
         .authConfig()
         .then((cfg) => setUsername(cfg.username))
         .catch(() => {
-          /* 读取失败保留默认 ARTEX */
+          /* 读取失败保留默认 baize */
         });
     }
   }, [open]);

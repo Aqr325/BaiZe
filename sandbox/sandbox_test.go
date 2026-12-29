@@ -419,7 +419,7 @@ func TestComposeRunnerSocketIsConfigurable(t *testing.T) {
 }
 
 // TestDockerBackendRejectsUnsafeExistingNetwork verifies ensureNetwork fails
-// closed if a pre-existing artex-task-<id> network is not internal=true or
+// closed if a pre-existing baize-task-<id> network is not internal=true or
 // lacks runner-owned labels.
 func TestDockerBackendRejectsUnsafeExistingNetwork(t *testing.T) {
 	cases := []struct {
@@ -464,7 +464,7 @@ func TestDockerBackendRejectsUnsafeExistingNetwork(t *testing.T) {
 			srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/networks/") {
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"Name":     "artex-task-t1",
+						"Name":     "baize-task-t1",
 						"Internal": tc.internal,
 						"Labels":   tc.labels,
 					})
@@ -479,7 +479,7 @@ func TestDockerBackendRejectsUnsafeExistingNetwork(t *testing.T) {
 			})
 
 			b := NewDockerBackend(DockerConfig{SocketPath: sock})
-			err = b.ensureNetwork(context.Background(), "artex-task-t1", true, "t1")
+			err = b.ensureNetwork(context.Background(), "baize-task-t1", true, "t1")
 			if tc.wantErr && err == nil {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
@@ -503,7 +503,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
-		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/artex-task-"):
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/baize-task-"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Internal": true,
 				"Labels":   map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "tdead"},
@@ -519,7 +519,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && p == "/containers/create":
 			name := r.URL.Query().Get("name")
-			if strings.HasPrefix(name, "artex-worker-") {
+			if strings.HasPrefix(name, "baize-worker-") {
 				n := workerCreates.Add(1)
 				_ = json.NewEncoder(w).Encode(map[string]string{"Id": fmt.Sprintf("fresh-worker-%d", n)})
 				return
@@ -548,7 +548,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		taskID:    "tdead",
 		workerID:  "dead-worker",
 		proxyID:   "live-proxy",
-		netName:   "artex-task-tdead",
+		netName:   "baize-task-tdead",
 		scopeHash: scopeFingerprint(nil, nil),
 	}
 

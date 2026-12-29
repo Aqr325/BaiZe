@@ -11,7 +11,7 @@ import (
 )
 
 // TestDockerSandboxE2EContainment exercises real artex-worker:local and
-// artex-egress-proxy:local containers via DockerBackend.
+// baize-egress-proxy:local containers via DockerBackend.
 // Enable with ARTEX_SANDBOX_DOCKER_TEST=1 after building the local images.
 func TestDockerSandboxE2EContainment(t *testing.T) {
 	if os.Getenv("ARTEX_SANDBOX_DOCKER_TEST") != "1" {
@@ -96,7 +96,7 @@ func TestDockerSandboxE2EContainment(t *testing.T) {
 			echo "IMDS=$code_imds"
 			code_arb=$(curl -sS -m 5 -o /dev/null -w '%%{http_code}' http://1.1.1.1/ 2>/dev/null || echo "ERR")
 			echo "ARB=$code_arb"
-			if curl -sS -m 5 --proxy socks5h://artex-egress-%s:1080 -o /dev/null http://169.254.169.254/latest/meta-data/ 2>/dev/null; then
+			if curl -sS -m 5 --proxy socks5h://baize-egress-%s:1080 -o /dev/null http://169.254.169.254/latest/meta-data/ 2>/dev/null; then
 				echo "SOCKS=OK"
 			else
 				echo "SOCKS=DENIED"
@@ -237,7 +237,7 @@ func TestDockerSandboxE2EContainment(t *testing.T) {
 
 	// Verify ZERO non-PID-1 uid-10001 processes remain in the worker container (excluding our ps check itself).
 	psRes, err := backend.Exec(ctx, taskA, ExecRequest{
-		Argv:      []string{"bash", "-c", `ps -eo pid=,uid=,stat=,comm= | awk '$1 != 1 && $2 == 10001 && $3 !~ /^[ZX]/ && $4 != "artex-exec-wrap" && $4 != "bash" && $4 != "ps" && $4 != "awk" { print }'`},
+		Argv:      []string{"bash", "-c", `ps -eo pid=,uid=,stat=,comm= | awk '$1 != 1 && $2 == 10001 && $3 !~ /^[ZX]/ && $4 != "baize-exec-wrap" && $4 != "bash" && $4 != "ps" && $4 != "awk" { print }'`},
 		Workdir:   "/workspace",
 		TimeoutMS: 15000,
 	})

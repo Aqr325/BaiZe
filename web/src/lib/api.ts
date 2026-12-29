@@ -174,7 +174,7 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
   if (basicAuthReloading) throw new Error("访问验证已过期，正在重新验证");
   const response = await fetch(input, init);
   if (basicAuthReloading) throw new Error("访问验证已过期，正在重新验证");
-  if (response.status === 401 && response.headers.get("X-Artex-Auth") === "basic") {
+  if (response.status === 401 && response.headers.get("X-Baize-Auth") === "basic") {
     basicAuthReloading = true;
     window.location.reload();
     throw new Error("访问验证已过期，正在重新验证");

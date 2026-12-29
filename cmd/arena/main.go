@@ -139,7 +139,7 @@ func main() {
 	baize := NewBaize(o.baizeURL)
 
 	// 白泽认证：status → init（首次）→ login 拿 JWT。后续所有任务请求自动带 Bearer。
-	if err := baize.Auth(ctx, "ARTEX", o.baizePass); err != nil {
+	if err := baize.Auth(ctx, "baize", o.baizePass); err != nil {
 		log.Printf("[arena] 白泽认证失败: %v", err)
 		os.Exit(1)
 	}

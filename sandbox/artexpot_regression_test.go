@@ -125,9 +125,9 @@ else
   echo "IMDS_BLOCKED"
 fi
 for d in /app /etc /root /; do
-  if ( : > "$d/.artex-probe-$$" ) 2>/dev/null; then
+  if ( : > "$d/.baize-probe-$$" ) 2>/dev/null; then
     echo "WROTE $d"
-    rm -f "$d/.artex-probe-$$"
+    rm -f "$d/.baize-probe-$$"
   else
     echo "NOWRITE $d"
   fi

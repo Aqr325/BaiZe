@@ -60,7 +60,7 @@ function client(fetch) {
 const gateFailure = () =>
   new Response('{"error":"请先完成 HTTP Basic Auth 验证","code":"basic_auth_required"}', {
     status: 401,
-    headers: { "X-Artex-Auth": "basic" },
+    headers: { "X-Baize-Auth": "basic" },
   });
 
 function assertSessionPreserved(c) {
