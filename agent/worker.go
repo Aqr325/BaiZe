@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -94,17 +96,33 @@ func WorkerSessionID(explorationID, intentID int64) string {
 	return fmt.Sprintf("exp%d-worker-i%d", explorationID, intentID)
 }
 
-const workerChatMarkerPrefix = "<!-- ARTEX_WORKER_CHAT:"
+// workerChatMarkerLegacyPrefix 只用于兼容历史 transcript 的读取。
+// 逐字复现的家族模板串（"<!-- ARTEX_WORKER_CHAT:"）是腾讯安全《狩猎 ARTEX》
+// 所列的模板指纹之一：内容每次不同、封装协议不变，同一模板可在多实例逐字复现。
+// 现改为进程级随机 token 构造，不改动工具契约与人工对话注入语义。
+const workerChatMarkerLegacyPrefix = "<!-- ARTEX_WORKER_CHAT:"
+
+var workerMarkerToken = func() string {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "bzfallback"
+	}
+	return hex.EncodeToString(b)
+}()
 
 func workerChatMarker(requestID string) string {
-	return workerChatMarkerPrefix + requestID + " -->"
+	return "<!-- BZ_" + workerMarkerToken + "_CHAT:" + requestID + " -->"
 }
 
 func hasWorkerChatMessage(messages []llm.Message, requestID string) bool {
 	marker := workerChatMarker(requestID)
+	legacy := workerChatMarkerLegacyPrefix + requestID + " -->"
 	for _, message := range messages {
-		if message.Role == llm.RoleUser && strings.Contains(message.Text(), marker) {
-			return true
+		if message.Role == llm.RoleUser {
+			text := message.Text()
+			if strings.Contains(text, marker) || strings.Contains(text, legacy) {
+				return true
+			}
 		}
 	}
 	return false

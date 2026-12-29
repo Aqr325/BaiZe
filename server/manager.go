@@ -1213,6 +1213,9 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 	}
 	g.SetActionBudget(guard.NewActionBudget(actA2, actA3))
 	g.SetLoopDetector(guard.NewLoopDetector(guard.DefaultLoopWindow, guard.DefaultLoopThreshold, nil))
+	// 节奏指纹自观测（狩猎 ARTEX 三类指纹之三）：默认只留痕告警，不影响现有任务；
+	// 目标响应出现行为指纹狩猎/蜜罐引流信号时自动升级为节流熔断。
+	g.SetRhythmDetector(guard.NewRhythmDetector(guard.RhythmWindow, nil))
 	// P1 四阶段证据：记录每次副作用提交的权威结果（operation_id → ok/failed/unknown）。
 	// 引擎在 model_error 重试前查询——结果未知则不盲重试（超时/取消/响应丢失时
 	// 不得按失败重跑，可能已生效）。

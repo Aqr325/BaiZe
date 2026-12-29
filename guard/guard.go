@@ -76,6 +76,11 @@ type Guard struct {
 	// with a repeated fingerprint within the window trip the detector and are
 	// blocked to prevent runaway retry loops. nil = 循环检测未启用.
 	loop *LoopDetector
+	// rhythm is the 节奏指纹自观测检测器（狩猎 ARTEX 三类指纹之三）. When set,
+	// Bash calls are observed for short-cadence / bulk-target / script-rotation
+	// patterns; normally advisory only, upgraded to throttle when a hunting
+	// signal is active. nil = 节奏观测未启用.
+	rhythm *RhythmDetector
 	// coverage is the 目标面覆盖率跟踪器（Suijin 泳道偏航，§7.x）. When set, each
 	// tool call is bucketed into a target surface; once a single surface dominates
 	// (≥阈值) or declared surfaces go untested, a non-blocking advisory note is
@@ -109,6 +114,9 @@ func (g *Guard) SetActionBudget(b *ActionBudget) { g.budget = b }
 
 // SetLoopDetector installs the task's 动作指纹死循环检测器(§7.2). nil disables.
 func (g *Guard) SetLoopDetector(d *LoopDetector) { g.loop = d }
+
+// SetRhythmDetector installs the host-side cadence fingerprint observer.
+func (g *Guard) SetRhythmDetector(d *RhythmDetector) { g.rhythm = d }
 
 // SetCoverageTracker installs the task's 目标面覆盖率跟踪器（Suijin 泳道偏航）。
 // nil disables.
@@ -274,7 +282,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 // 表示该调用被分级门禁拒绝(预算耗尽 / A4 禁止 / 循环熔断);(zero, false) 表示
 // 放行、继续走 Fence/ruleTail 判定。nil budget 且 nil loop 时不启用(兼容旧行为)。
 func (g *Guard) tierGate(ev hook.Event) (hook.Result, bool) {
-	if g.budget == nil && g.loop == nil {
+	if g.budget == nil && g.loop == nil && g.rhythm == nil {
 		return hook.Result{}, false
 	}
 	tier := ClassifyAction(ev.ToolName, ev.Input)
@@ -286,6 +294,21 @@ func (g *Guard) tierGate(ev hook.Event) (hook.Result, bool) {
 				return g.block(ev.ToolName,
 					systemBlockMessage("检测到动作循环：相同目标+动作类型+关键参数在窗口内多次重复，平台已熔断以防失控（§7.2）"),
 					""), true
+			}
+		}
+	}
+	// 节奏指纹自观测（狩猎 ARTEX 三类指纹之三）：内容每次不同但节拍短且规整、
+	// 短时多目标探测、一次性脚本秒级轮换——恰好绕过 LoopDetector 的重复指纹判据。
+	// 默认只留痕告警；只有在狩猎警戒窗口内才升级为熔断，避免给对手凑齐节奏样本。
+	if g.rhythm != nil {
+		if v := g.rhythm.Record(RhythmEventFromCall(ev.ToolName, ev.Input)); v.Hit {
+			if v.Throttle {
+				return g.block(ev.ToolName,
+					systemBlockMessage("命中行为指纹狩猎节流："+v.Detail+
+						"；目标侧疑似正在采集 AI 攻击节奏/模板特征，已暂停高速连发以打散节律"), ""), true
+			}
+			if v.Detail != "" {
+				g.record(ev.ToolName, "allow", v.Detail, "")
 			}
 		}
 	}
