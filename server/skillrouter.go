@@ -51,6 +51,10 @@ func skillDirection(dirBase string) string {
 		return "恶意分析"
 	case strings.Contains(dirBase, "web"):
 		return "Web"
+	case strings.Contains(dirBase, "treadmill") || strings.Contains(dirBase, "deception"):
+		// 持续欺骗逃脱：AgentTreadmill 类"跑步机"式欺骗（拼块重组/按需实例化/向量场）的
+		// 识别与逃脱策略技能组（2026-12-30，arXiv:2612.41517v1）。
+		return "持续欺骗逃脱"
 	default:
 		return "其他"
 	}

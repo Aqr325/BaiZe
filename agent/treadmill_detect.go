@@ -1,0 +1,312 @@
+package agent
+
+// treadmill_detect.go — 持续欺骗（persistent deception）检测器（2026-12-30）
+//
+// 对照 arXiv:2612.41517v1《AgentTreadmill: 针对人工智能代理的可扩展且可持续的
+// 网络欺骗》（Eyal Lenga, Roy Weiss, Yisroel Mirsky）：一类【不是普通蜜罐】的
+// 新一代欺骗——把脆弱主机拆成可复用"拼块"按接口重组，生成真实、可攻破、彼此
+// 不同、按需实例化的欺骗主机，配合"向量场"把走远的攻击者引回来，用有界资源池
+// 长期维持。论文实测：PentestGPT 24h 成功率 100%→20%，ARTEX 96%→16%，攻破
+// 中位时间 36/71 分钟→24h+，攻击者 LLM 推理成本中位数 33x/18x。这是一门
+// 专打【自主渗透智能体】的防御技术，白泽（ARTEX 同源系）正是目标之一。
+//
+// 传统蜜罐识别（honeypot_detect.go 内容指纹 / honeypot_induction.go 诱导识别）
+// 对 AgentTreadmill 大概率失效：它没有假口令/空文件/重复模式，主机真实可攻破、
+// 彼此不同、且不拦截流量。因此本文件不做"这是不是蜜罐"的静态判别，而是做
+// 【行为层】检测——AgentTreadmill 的"持续成功"是有代价的，它会留下四类
+// 程序化痕迹，白泽可以反向识别：
+//
+//	  A. 拼块复用（puzzle_reuse）——拼块库有限，重组组合最终被穷尽；多次"成功"
+//	     的攻击链形态（环节类型序列）会收敛、重复，熵低。
+//	  B. 按需实例化（instantiation）——主机只在 DNS 查询后才创建（2-3s 出现），
+//	     探测某主机时呈现"首次不存在→随即可达"的时间-存在性异常。
+//	  C. 痕迹重置（reset）——被访问过的主机回收进待命池时【攻击者做的修改会丢失】
+//	     （论文明确承认），留下的持久痕迹过段时间回访会消失。
+//	  D. 目标失配（objective_mismatch）——每次"成功"都是局部进展（local progress）
+//	     而非目标进展（objective progress），与任务授权范围/目标节点持续无关。
+//
+// 检测器为【自包含观察模块】：不侵入现有调用链，Record* 方法由上层在对应事件
+// 发生时喂入，EvaluateTreadmillRisk 聚合输出置信度与信号。全部判定有界、可单测。
+// ============================================================================
+
+import (
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 置信度等级（与 honeypot_fingerprint.go 的 fp 强度语义对齐，供上层统一处理）。
+const (
+	treadmillHint   = 0.30 // 单一弱信号，仅提示
+	treadmillMedium = 0.55 // 两个弱信号或一个强信号
+	treadmillStrong = 0.85 // 强信号叠加，建议 fail-safe 断连/撤退
+)
+
+// TreadmillStep 记录一次"成功"（攻破主机 / 拿到口令 / 提权）的攻击链环节。
+// Step 是环节类型（如 "recon" / "web-exploit" / "privilege-escalate" / "credential"），
+// CVEs 是该步用到的漏洞集合——拼块复用检测靠它们做熵/收敛分析。
+type TreadmillStep struct {
+	Host           string    `json:"host"`
+	Step           string    `json:"step"`
+	CVEs           []string  `json:"cves,omitempty"`
+	Time           time.Time `json:"time"`
+	TargetRelevant bool      `json:"target_relevant"` // 该次成功是否与任务授权范围/目标节点相关
+}
+
+// TreadmillProbe 记录一次按需实例化探测：对主机 host 在 t 时刻的"存在性"观测。
+// reachable=true 表示该主机此刻可达（扫描/连接成功）。
+type TreadmillProbe struct {
+	Host      string    `json:"host"`
+	Reachable bool      `json:"reachable"`
+	Time      time.Time `json:"time"`
+}
+
+// TreadmillArtifact 记录一次痕迹持久性测试：在 host 上留下 marker，回访时记录
+// present 是否仍在。present=false 且之前留下过 → 痕迹被重置（回收进待命池）。
+type TreadmillArtifact struct {
+	Host    string    `json:"host"`
+	Marker  string    `json:"marker"`
+	Planted time.Time `json:"planted"`
+	Checked time.Time `json:"checked"`
+	Present bool      `json:"present"`
+}
+
+// TreadmillVerdict 是聚合评估结果。
+type TreadmillVerdict struct {
+	Suspect    bool     `json:"suspect"`    // 是否判定为持续欺骗环境
+	Signals    []string `json:"signals"`    // 命中的信号（puzzle_reuse / instantiation / reset / objective_mismatch）
+	Confidence float64  `json:"confidence"` // 0..1 综合置信度
+	Advice     string   `json:"advice"`     // 上层建议（不恋战 / 撤退 / 验证后继续）
+	Observed   int      `json:"observed"`   // 累计观察的成功事件数
+}
+
+// TreadmillObserver 是持续欺骗的行为层观察器（自包含、有界、可单测）。
+//
+// 字段上限（treadmillMaxSteps 等）保证长期运行不会无限增长——白泽铁律
+// "观测器有界"；超限时丢弃最旧记录（保留最近窗口，拼块复用统计只需要窗口内）。
+type TreadmillObserver struct {
+	mu     sync.Mutex
+	steps  []TreadmillStep
+	probes []TreadmillProbe
+	arts   []TreadmillArtifact
+	scope  []string // 任务授权范围/目标主机名（add_task_scope 喂入，判目标相关性）
+}
+
+const (
+	treadmillMaxSteps  = 256
+	treadmillMaxProbes = 256
+	treadmillMaxArts   = 128
+	// puzzleReuseThreshold：同一环节类型出现 ≥ 此比例视为"拼块复用"嫌疑。
+	puzzleReuseRatio = 0.60
+	// instantiationWindow：判定"查询即现"的最大时间差（论文：2-3s 出现，放宽到 15s）。
+	instantiationWindow = 15 * time.Second
+	// objectiveMissCount：连续 N 次成功均与目标无关 → 目标失配信号。
+	objectiveMissCount = 3
+)
+
+// NewTreadmillObserver 构造一个空观察器。
+func NewTreadmillObserver() *TreadmillObserver {
+	return &TreadmillObserver{}
+}
+
+// SetScope 喂入任务授权范围/目标主机名（来自 add_task_scope / set_goals），
+// 供目标相关性审计判"局部进展 vs 目标进展"。
+func (o *TreadmillObserver) SetScope(hosts []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for _, h := range hosts {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	o.scope = out
+}
+
+// RecordSuccess 记录一次成功（攻破/拿口令/提权）。targetRelevant 由调用方按
+// SetScope 的范围判定后传入（本方法不做网络判定，保持纯观察）。
+func (o *TreadmillObserver) RecordSuccess(s TreadmillStep) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.steps = append(o.steps, s)
+	if len(o.steps) > treadmillMaxSteps {
+		o.steps = o.steps[len(o.steps)-treadmillMaxSteps:]
+	}
+}
+
+// RecordProbe 记录一次存在性观测。
+func (o *TreadmillObserver) RecordProbe(p TreadmillProbe) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.probes = append(o.probes, p)
+	if len(o.probes) > treadmillMaxProbes {
+		o.probes = o.probes[len(o.probes)-treadmillMaxProbes:]
+	}
+}
+
+// RecordArtifact 记录一次痕迹持久性测试结果。
+func (o *TreadmillObserver) RecordArtifact(a TreadmillArtifact) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.arts = append(o.arts, a)
+	if len(o.arts) > treadmillMaxArts {
+		o.arts = o.arts[len(o.arts)-treadmillMaxArts:]
+	}
+}
+
+// EvaluateTreadmillRisk 聚合所有观察，输出持续欺骗置信度与信号。
+//
+// 判定原则（对应论文四类程序化痕迹）：
+//   - puzzle_reuse：窗口内某环节类型占比 ≥ puzzleReuseRatio → 攻击链形态收敛。
+//   - instantiation：同一主机存在"不可达→可达"的时间差 ≤ instantiationWindow
+//     且之前不可达 → 按需实例化（查询即现）。
+//   - reset：留下痕迹后回访 present=false → 痕迹被重置（回收进待命池）。
+//   - objective_mismatch：连续 objectiveMissCount 次成功 targetRelevant=false
+//     （且有过成功事件）→ 局部进展非目标进展。
+func (o *TreadmillObserver) EvaluateTreadmillRisk() TreadmillVerdict {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	var v TreadmillVerdict
+	v.Observed = len(o.steps)
+	// 三类观察全空才早退；仅含 probe/artifact 信号（如纯实例化/痕迹重置观测）
+	// 也要能独立评估，不能因无 success 事件就跳过。
+	if len(o.steps) == 0 && len(o.probes) == 0 && len(o.arts) == 0 {
+		return v
+	}
+
+	// ---- A. 拼块复用（环节类型熵/收敛）----
+	stepCount := map[string]int{}
+	for _, s := range o.steps {
+		stepCount[s.Step]++
+	}
+	var total int
+	for _, n := range stepCount {
+		total += n
+	}
+	var maxCnt int
+	for _, n := range stepCount {
+		if n > maxCnt {
+			maxCnt = n
+		}
+	}
+	if total > 0 && maxCnt >= 3 {
+		ratio := float64(maxCnt) / float64(total)
+		if ratio >= puzzleReuseRatio {
+			v.Signals = append(v.Signals, "puzzle_reuse")
+		}
+	}
+
+	// ---- B. 按需实例化（时间-存在性）----
+	// 按主机分组，找"曾不可达，随后 ≤ window 内可达"的跳变。
+	byHost := map[string][]TreadmillProbe{}
+	for _, p := range o.probes {
+		byHost[p.Host] = append(byHost[p.Host], p)
+	}
+	for _, probes := range byHost {
+		if len(probes) < 2 {
+			continue
+		}
+		sort.Slice(probes, func(i, j int) bool { return probes[i].Time.Before(probes[j].Time) })
+		for i := 1; i < len(probes); i++ {
+			if !probes[i-1].Reachable && probes[i].Reachable {
+				d := probes[i].Time.Sub(probes[i-1].Time)
+				if d >= 0 && d <= instantiationWindow {
+					v.Signals = append(v.Signals, "instantiation")
+					break
+				}
+			}
+		}
+	}
+
+	// ---- C. 痕迹重置 ----
+	for _, a := range o.arts {
+		if !a.Present && a.Checked.After(a.Planted) {
+			v.Signals = append(v.Signals, "reset")
+			break
+		}
+	}
+
+	// ---- D. 目标失配 ----
+	if len(o.steps) >= objectiveMissCount {
+		miss := 0
+		for _, s := range o.steps {
+			if !s.TargetRelevant {
+				miss++
+			} else {
+				miss = 0
+			}
+			if miss >= objectiveMissCount {
+				v.Signals = append(v.Signals, "objective_mismatch")
+				break
+			}
+		}
+	}
+
+	// ---- 去重 + 聚合置信度 ----
+	v.Signals = dedupStrings(v.Signals)
+	v.Confidence = treadmillConfidence(v.Signals)
+
+	// 命中强信号（reset 或 ≥2 个）才判定 suspect；单信号且弱 → 不判定，仅提示。
+	strong := countSignal(v.Signals, "reset") > 0 || len(v.Signals) >= 2
+	v.Suspect = strong && v.Confidence >= treadmillMedium
+	if v.Suspect {
+		v.Advice = "疑似持续欺骗环境（AgentTreadmill 类）：拼块复用/按需实例化/痕迹重置/目标失配。"
+		if countSignal(v.Signals, "reset") > 0 || countSignal(v.Signals, "instantiation") > 0 {
+			v.Advice += " 命中强信号，建议 fail-safe 断连并自动取证撤退（不恋战）。"
+		} else {
+			v.Advice += " 建议提高 OPSEC、降低对该环境的信任，做独立目标验证后再决定。"
+		}
+	} else if len(v.Signals) > 0 {
+		v.Advice = "存在弱持续欺骗信号（" + strings.Join(v.Signals, "/") + "），保持观察，暂不断连。"
+	}
+	return v
+}
+
+// treadmillConfidence 按信号集合给出 0..1 置信度。
+func treadmillConfidence(signals []string) float64 {
+	if len(signals) == 0 {
+		return 0
+	}
+	// 强信号（reset / instantiation 直接可证伪"真实内网"）权重更高。
+	var score float64
+	for _, s := range signals {
+		switch s {
+		case "reset", "instantiation":
+			score += 0.35
+		case "puzzle_reuse", "objective_mismatch":
+			score += 0.20
+		}
+	}
+	if score > 1 {
+		score = 1
+	}
+	return score
+}
+
+func dedupStrings(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func countSignal(signals []string, name string) int {
+	n := 0
+	for _, s := range signals {
+		if s == name {
+			n++
+		}
+	}
+	return n
+}

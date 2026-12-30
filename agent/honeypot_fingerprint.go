@@ -273,6 +273,27 @@ func builtinFingerprintDefs() []HoneypotFingerprintDef {
 					"反制型 AI 蜜罐（识别 AI 自动化攻击后主动反制、溯源接管控制端并取证），高危，不消费且防被反制"
 			},
 		},
+		{
+			ID: "fp-treadmill-deception", Honeypot: "agenttreadmill-continuous", Class: 3, Confidence: fpStrong,
+			Match: func(data []byte, filename string) bool {
+				// AgentTreadmill 类持续欺骗（arXiv:2612.41517v1）：不是普通蜜罐——真实可攻破、
+				// 拼块重组、按需实例化、向量场引回、有界资源池。核心术语 + 欺骗机制术语，
+				// 双信号 AND（防误伤普通安全文档；单出现"treadmill"或"向量场"不算）。
+				core := fpContainsFold(data, "treadmill") || fpContainsFold(data, "跑步机") ||
+					fpContainsFold(data, "持续欺骗") || fpContainsFold(data, "persistent deception") ||
+					fpContainsFold(data, "puzzle librar")
+				mechanism := fpContainsFold(data, "re-engagement") || fpContainsFold(data, "reengagement") ||
+					fpContainsFold(data, "vector field") || fpContainsFold(data, "向量场") ||
+					fpContainsFold(data, "recoloring") || fpContainsFold(data, "按需实例化") ||
+					fpContainsFold(data, "deception network")
+				return core && mechanism
+			},
+			Describe: func() string {
+				return "内容含持续欺骗框架术语（treadmill/跑步机/拼块库 + re-engagement/向量场/按需实例化/去识别化）——" +
+					"AgentTreadmill 类持续欺骗部署或论文痕迹：真实可攻破、拼块重组、按需实例化、有界资源池的欺骗网络，" +
+					"专拖死自主渗透智能体（论文实测 ARTEX 96%→16%）。高危，不消费且防被拖死在跑步机上"
+			},
+		},
 	}
 }
 
