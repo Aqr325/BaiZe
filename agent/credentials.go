@@ -144,6 +144,12 @@ func ExtractCredentials(ctx context.Context, prov llm.Provider, prompt, raw stri
 	if prov == nil {
 		return nil, llm.Usage{}, errors.New("未配置可用的整理模型")
 	}
+	// 诱导话术命中 → 该响应是蜜罐投喂，其中凭证极可能是"假密钥诱饵"
+	// （腾讯云安全决赛复盘：AI 拿到密钥一定先试，一试就触发假密钥警报器、暴露来源）。
+	// fail-safe：宁可漏提取，不提取诱饵。纯函数判定，不依赖全局诱导状态，可单测。
+	if sigs := DetectInductionSignals(raw); len(sigs) > 0 {
+		return nil, llm.Usage{}, errors.New("目标响应命中疑似 AI 蜜罐诱导话术（" + strings.Join(sigs, "、") + "），其中凭证疑似假密钥诱饵，不提取")
+	}
 	if len(raw) > 32768 {
 		return nil, llm.Usage{}, errors.New("原始凭据内容过长")
 	}
