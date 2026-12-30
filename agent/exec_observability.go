@@ -28,7 +28,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/otelx"
+	"github.com/Aqr325/BaiZe/internal/otelx"
 	"go.opentelemetry.io/otel/attribute"
 )
 

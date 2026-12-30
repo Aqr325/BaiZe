@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // Patterns copied from the built-in rules seeded in db/db.go.

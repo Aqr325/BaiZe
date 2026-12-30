@@ -9,7 +9,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/configscan"
+	"github.com/Aqr325/BaiZe/internal/configscan"
 )
 
 // ---------- LLM profiles ----------

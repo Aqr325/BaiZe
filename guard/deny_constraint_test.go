@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/intercept"
 )
 
 // newTestInterceptor builds a DB-backed interceptor, skipping when unavailable.

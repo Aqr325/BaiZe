@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Aqr325/BaiZe/intercept"
 )
 
 // TestOpIDDeterministic verifies the P1 operation_id is a pure function of

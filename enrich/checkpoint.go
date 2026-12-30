@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/config"
+	"github.com/Aqr325/BaiZe/config"
 )
 
 // checkpoint lifecycle states.

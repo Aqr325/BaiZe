@@ -22,8 +22,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/httpidentity"
-	"github.com/Autumn-27/artex/internal/tlsidentity"
+	"github.com/Aqr325/BaiZe/internal/httpidentity"
+	"github.com/Aqr325/BaiZe/internal/tlsidentity"
 	actool "github.com/Autumn-27/norma/tool"
 	"golang.org/x/net/html"
 )

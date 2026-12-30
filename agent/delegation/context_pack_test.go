@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/internal/contextpack"
+	"github.com/Aqr325/BaiZe/internal/contextpack"
 )
 
 func repeatedContext(lines int) string {

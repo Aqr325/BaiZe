@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	"github.com/Aqr325/BaiZe/agent"
 )
 
 // llmProbeReq is the body of POST /api/llm/probe. Give profile_id to probe a

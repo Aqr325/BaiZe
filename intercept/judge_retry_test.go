@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 func retryTestInterceptor(t *testing.T, settings map[string]string) *Interceptor {

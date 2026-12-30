@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/agent"
+	"github.com/Aqr325/BaiZe/db"
 	"github.com/Autumn-27/norma/llm"
 )
 

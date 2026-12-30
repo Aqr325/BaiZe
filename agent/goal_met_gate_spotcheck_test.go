@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 func init() { sql.Register("spotcheck-goal-met", spotDriver{}) }

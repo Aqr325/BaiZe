@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/arena"
+	"github.com/Aqr325/BaiZe/arena"
 )
 
 // options 是 arena 的运行参数。

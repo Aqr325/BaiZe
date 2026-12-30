@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // ---------- 本地 MCP 工具：安装检测 / 一键安装并建立联系 ----------

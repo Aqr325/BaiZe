@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/vulnfeed"
+	"github.com/Aqr325/BaiZe/internal/vulnfeed"
 )
 
 // vulnIntelLastSyncKey 是漏洞情报上次定时同步时刻的 sched state 键（unix 秒）。

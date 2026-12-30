@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/mcphttp"
+	"github.com/Aqr325/BaiZe/agent"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/mcphttp"
 	"github.com/Autumn-27/norma/mcp"
 	actool "github.com/Autumn-27/norma/tool"
 )

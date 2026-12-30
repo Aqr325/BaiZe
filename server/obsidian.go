@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // POST /api/obsidian/sync — 把本地 Obsidian 知识库增量导入记忆库。

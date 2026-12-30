@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/mcpidentity"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/internal/mcpidentity"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

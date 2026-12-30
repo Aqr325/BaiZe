@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	pgdb "github.com/Autumn-27/artex/db"
+	pgdb "github.com/Aqr325/BaiZe/db"
 )
 
 type tasksInsightDay struct {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/vulnfeed"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/internal/vulnfeed"
 )
 
 // vulnIntelListResp 是情报列表响应（含总数）。

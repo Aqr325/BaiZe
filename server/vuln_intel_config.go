@@ -5,7 +5,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/Autumn-27/artex/internal/vulnfeed"
+	"github.com/Aqr325/BaiZe/internal/vulnfeed"
 )
 
 // vulnIntelConfigKey 是漏洞情报同步配置在 settings 表中的键（JSON 值）。

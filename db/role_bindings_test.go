@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/llmrole"
+	"github.com/Aqr325/BaiZe/internal/llmrole"
 )
 
 func roleBindingsCleanup(t *testing.T, d *DB) {

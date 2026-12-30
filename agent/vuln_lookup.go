@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/vulndb"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/vulndb"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

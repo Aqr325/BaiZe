@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/guard"
+	"github.com/Aqr325/BaiZe/guard"
 )
 
 func TestDetectInductionSignalsArticleCases(t *testing.T) {

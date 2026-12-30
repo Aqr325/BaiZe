@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/mcphttp"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/mcphttp"
 	"golang.org/x/crypto/bcrypt"
 )
 

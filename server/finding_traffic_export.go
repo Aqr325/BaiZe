@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/evidence"
-	"github.com/Autumn-27/artex/report"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/evidence"
+	"github.com/Aqr325/BaiZe/report"
 )
 
 type exportedScreenshot struct {

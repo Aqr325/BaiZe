@@ -3,7 +3,7 @@ package agent
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // TestGoalMeasurerFindingsTrustedOnly 验证 goalMeasurer 的漏洞数只读落库 findings 的

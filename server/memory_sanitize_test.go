@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // TestSanitizeMemoryDisplayEndpoint 锁定 server REST 读端点的脱敏行为：

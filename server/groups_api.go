@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/agent/a2a"
-	"github.com/Autumn-27/artex/agent/group"
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/agent"
+	"github.com/Aqr325/BaiZe/agent/a2a"
+	"github.com/Aqr325/BaiZe/agent/group"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // newGroupID returns a random 16-byte hex id for a room/event/member.

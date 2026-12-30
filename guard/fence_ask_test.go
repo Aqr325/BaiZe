@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/intercept"
 	_ "modernc.org/sqlite"
 )
 

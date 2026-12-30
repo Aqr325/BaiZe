@@ -26,7 +26,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // planReviewMaxBatch 单轮意图上限（与 planner prompt 一致）。

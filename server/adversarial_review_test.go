@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/intercept"
 )
 
 // adversarialReview 端点的 CI 测试：需隔离 PG（ARTEX_PG_DSN），本地无配置跳过。

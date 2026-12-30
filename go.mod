@@ -1,4 +1,4 @@
-module github.com/Autumn-27/artex
+module github.com/Aqr325/BaiZe
 
 go 1.27.4
 

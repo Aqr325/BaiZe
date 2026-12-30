@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent/group"
+	"github.com/Aqr325/BaiZe/agent/group"
 )
 
 // TestGroupRoomRoundTrip exercises the hosted-room store end to end against the

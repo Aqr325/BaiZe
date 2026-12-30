@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // pocSearchResp 是 GitHub 仓库搜索结果（仅取用到的字段）。

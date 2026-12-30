@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/sidequestion"
+	"github.com/Aqr325/BaiZe/sidequestion"
 	"github.com/Autumn-27/norma/agentcore"
 )
 

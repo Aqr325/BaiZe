@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/llmrole"
-	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Aqr325/BaiZe/agent"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/internal/llmrole"
+	"github.com/Aqr325/BaiZe/llmrec"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )

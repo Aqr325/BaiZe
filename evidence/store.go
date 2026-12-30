@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/traffic"
 )
 
 type Store struct {

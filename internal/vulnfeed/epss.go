@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/db"
 )
 
 // SourceEPSS 是 EPSS 评分的源标记（EPSS 不新增 vuln_intel 行，只更新已有行的

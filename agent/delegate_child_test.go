@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent/delegation"
-	"github.com/Autumn-27/artex/db"
+	"github.com/Aqr325/BaiZe/agent/delegation"
+	"github.com/Aqr325/BaiZe/db"
 	"github.com/Autumn-27/norma/llm"
 )
 

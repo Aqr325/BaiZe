@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/agent/delegation"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/llmrole"
+	"github.com/Aqr325/BaiZe/agent"
+	"github.com/Aqr325/BaiZe/agent/delegation"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/internal/llmrole"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )

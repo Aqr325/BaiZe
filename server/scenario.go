@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/enrich"
+	"github.com/Aqr325/BaiZe/config"
+	"github.com/Aqr325/BaiZe/db"
+	"github.com/Aqr325/BaiZe/enrich"
 )
 
 // ScenarioStage is one step of a scan pipeline.

@@ -20,7 +20,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Autumn-27/artex/guard"
+	"github.com/Aqr325/BaiZe/guard"
 )
 
 var inductionPatterns = []struct {

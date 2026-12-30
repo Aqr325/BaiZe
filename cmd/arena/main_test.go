@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/arena"
+	"github.com/Aqr325/BaiZe/arena"
 )
 
 // TestExtractFlagsFromFindingJSON 验证从 finding 列表 JSON（含 escape）里提取 flag。
