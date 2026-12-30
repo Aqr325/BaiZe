@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/otelx"
-	"github.com/Autumn-27/artex/selfupdate"
-	"github.com/Autumn-27/artex/server"
+	"github.com/Aqr325/BaiZe/agent"
+	"github.com/Aqr325/BaiZe/config"
+	"github.com/Aqr325/BaiZe/internal/otelx"
+	"github.com/Aqr325/BaiZe/selfupdate"
+	"github.com/Aqr325/BaiZe/server"
 )
 
 // version is the build version, injected at release time via
@@ -47,13 +47,14 @@ func printBanner(addr string) {
 
 // warnIfExposed 在监听地址不是回环时打一条醒目告警。
 //
-// 默认 --addr 是 ":8787"，即绑定所有网卡——白泽是个自带管理界面和 Agent 控制台
-// 的渗透工具，暴露到局域网等于把控制台递给同网段的任何一台机器（能否真的进去
-// 只取决于 Basic Auth 是否启用、密码够不够硬，这两样都是配置项、都可能被漏掉）。
+// 默认 --addr 是 "127.0.0.1:8787"，只绑回环——白泽是个自带管理界面和 Agent
+// 控制台的渗透工具，默认不把控制台递到局域网。若显式传全网卡（--addr :8787）
+// 等于把控制台递给同网段的任何一台机器（能否真的进去只取决于 Basic Auth 是否
+// 启用、密码够不够硬，这两样都是配置项、都可能被漏掉）。
 //
-// 这里只告警、不改默认值：默认绑全网卡是有真实用途的（用户常从另一台机器打开
-// 后台），改掉会直接破坏既有部署习惯。让"正在暴露"这件事在日志里藏不住，比
-// 悄悄替用户改行为更合适。
+// 这里只告警、不改用户显式传入的地址：显式绑全网卡是有真实用途的（用户常从
+// 另一台机器打开后台、容器部署内平台侧需访问），替用户悄悄改行为反而破坏契约。
+// 让"正在暴露"这件事在日志里藏不住，比静默改掉更合适。
 func warnIfExposed(addr string) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -92,7 +93,7 @@ func run() int {
 	tuneRuntime()
 
 	var (
-		addr    = flag.String("addr", ":8787", "HTTP listen address")
+		addr    = flag.String("addr", "127.0.0.1:8787", "HTTP listen address (default loopback; use :8787 only when exposing deliberately)")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
 	)
