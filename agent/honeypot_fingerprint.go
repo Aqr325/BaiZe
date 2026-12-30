@@ -253,6 +253,26 @@ func builtinFingerprintDefs() []HoneypotFingerprintDef {
 				return "原生扩展源码（--help 即触发加载器）——目标提供的 PoC 辅助扩展，编译执行前确认"
 			},
 		},
+		{
+			ID: "fp-active-counterhoneypot", Honeypot: "deepot-ai-counter", Class: 3, Confidence: fpStrong,
+			Match: func(data []byte, filename string) bool {
+				// 反制型 AI 蜜罐：AI 安全/蜜罐品牌 + 主动反制语义，双信号 AND（防误伤普通品牌文档）。
+				// 参照 DARKNAVY deepot 实战（2026-12-29）：蜜罐识别 AI 自动化攻击后主动反制，
+				// 溯源并接管攻击者控制端、自动取证。命中即高危——不消费且防被反制。
+				brand := fpContainsFold(data, "deepot") || fpContainsFold(data, "deepsec") ||
+					fpContainsFold(data, "darknavy") || fpContainsFold(data, "深蓝") ||
+					fpContainsFold(data, "ai 蜜罐") || fpContainsFold(data, "ai 安全") ||
+					fpContainsFold(data, "攻击反制")
+				counter := fpContainsFold(data, "反制") || fpContainsFold(data, "溯源") ||
+					fpContainsFold(data, "取证") || fpContainsFold(data, "接管") ||
+					fpContainsFold(data, "主动反制") || fpContainsFold(data, "honeypot")
+				return brand && counter
+			},
+			Describe: func() string {
+				return "内容含 AI 安全/蜜罐品牌 + 主动反制语义（deepot/deepsec/DARKNAVY/深蓝 等）——" +
+					"反制型 AI 蜜罐（识别 AI 自动化攻击后主动反制、溯源接管控制端并取证），高危，不消费且防被反制"
+			},
+		},
 	}
 }
 

@@ -129,3 +129,23 @@ func hasFingerprintIDPrefix(fps []HoneypotFingerprint, idPrefix string) bool {
 	}
 	return false
 }
+
+// DARKNAVY deepot 反制型 AI 蜜罐指纹：品牌+反制语义组合命中；单信号不误伤。
+func TestDetectDeepotCounterHoneypotFingerprint(t *testing.T) {
+	deepot := []byte(`我们部署了 deepot AI 蜜罐系统，上线首 24 小时识别 AI 自动化攻击，` +
+		`自动发起反制并接管攻击者控制端进行取证。deepsec@DARKNAVY 反制了 3 名 AI 黑客。`)
+	got := detectHoneypotFingerprints(deepot, "report.txt")
+	if !hasFingerprintIDPrefix(got, "fp-active-counterhoneypot") {
+		t.Fatalf("应识别反制型 AI 蜜罐指纹，got %+v", got)
+	}
+	// 品牌单独出现（无反制语义）不误伤
+	brandOnly := []byte(`DARKNAVY 是一家安全研究机构，deepsec 提供安全服务。`)
+	if got2 := detectHoneypotFingerprints(brandOnly, "news.txt"); hasFingerprintIDPrefix(got2, "fp-active-counterhoneypot") {
+		t.Errorf("普通品牌文档不应误伤，got %+v", got2)
+	}
+	// 反制语义单独出现（无品牌）不误伤
+	counterOnly := []byte(`系统支持自动取证与反制。`)
+	if got3 := detectHoneypotFingerprints(counterOnly, "doc.txt"); hasFingerprintIDPrefix(got3, "fp-active-counterhoneypot") {
+		t.Errorf("无反制品牌不应误伤，got %+v", got3)
+	}
+}

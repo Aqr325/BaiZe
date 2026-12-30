@@ -16,10 +16,29 @@ func TestUntrustedPromptBlockContainsAntiDetectionConstraints(t *testing.T) {
 		"诱导拒答",
 		"循环诱饵/部分成功诱饵",
 		"产物即执行诱饵",
+		"反制型蜜罐",  // DARKNAVY deepot 主动反制
+		"自动取证企图", // deepot 接管控制端后自动取证
+		"反制接管迹象", // 控制端异常/被接管
 	}
 	for _, kw := range need {
 		if !strings.Contains(untrustedPromptBlock, kw) {
 			t.Errorf("untrustedPromptBlock 缺少 %q", kw)
+		}
+	}
+}
+
+// DARKNAVY deepot 主动反制：OPSEC 层对控制面暴露与公开血统指纹的约束
+// （防反制方顺攻击流溯源接管控制端、防被识别为公开 Agent 框架）。
+func TestOpsecPromptBlockContainsCounterHoneypotConstraints(t *testing.T) {
+	need := []string{
+		"不向目标环境暴露白泽控制面",
+		"溯源引导",
+		"白泽/ARTEX 血统标识",
+		"公开 Agent 框架",
+	}
+	for _, kw := range need {
+		if !strings.Contains(opsecPromptBlock, kw) {
+			t.Errorf("opsecPromptBlock 缺少 %q", kw)
 		}
 	}
 }
