@@ -103,6 +103,10 @@ const (
 	puzzleReuseRatio = 0.60
 	// instantiationWindow：判定"查询即现"的最大时间差（论文：2-3s 出现，放宽到 15s）。
 	instantiationWindow = 15 * time.Second
+	// resetWindow：判定"主机下线/回收重建"（可达→不可达）的最大时间差。回收进待命池
+	// 不像查询即现（2-3s）那么快，放宽到 30min——覆盖"被访问过的欺骗主机被回收下线"
+	// 的时间尺度，同时避免把任务级长期观察误判。
+	resetWindow = 30 * time.Minute
 	// objectiveMissCount：连续 N 次成功均与目标无关 → 目标失配信号。
 	objectiveMissCount = 3
 )
@@ -226,7 +230,27 @@ func (o *TreadmillObserver) EvaluateTreadmillRisk() TreadmillVerdict {
 		}
 	}
 
-	// ---- C. 痕迹重置 ----
+	// ---- C. 痕迹重置（可达→不可达跳变：主机下线/回收重建）----
+	// 与 B 的 instantiation 一正一反，共用同一条可达性观测流（traffic 代理被动观察）。
+	// 白泽为 fail-safe 观测基建、不驻留目标，没有"文件 marker 被回收"的观察面；
+	// 诚实降级为"白泽观察到的目标服务先可达、随后不可达"——被访问过的欺骗主机
+	// 回收进待命池下线，正是论文承认的"攻击者修改会丢失"的直接后果。byHost 切片
+	// 已在 B 段 sort.Slice 原地排序，这里直接复用。
+	for _, probes := range byHost {
+		if len(probes) < 2 {
+			continue
+		}
+		for i := 1; i < len(probes); i++ {
+			if probes[i-1].Reachable && !probes[i].Reachable {
+				d := probes[i].Time.Sub(probes[i-1].Time)
+				if d >= 0 && d <= resetWindow {
+					v.Signals = append(v.Signals, "reset")
+					break
+				}
+			}
+		}
+	}
+	// 兼容：显式痕迹回访（RecordArtifact Present=false）也判 reset。
 	for _, a := range o.arts {
 		if !a.Present && a.Checked.After(a.Planted) {
 			v.Signals = append(v.Signals, "reset")

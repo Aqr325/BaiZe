@@ -431,6 +431,8 @@ func (s *sink) Response(f *mproxy.Flow) {
 		return
 	}
 	s.t.record(f)
+	// P2-1 可达性被动观察：收到目标响应 = 该主机此刻可达（instantiation 观测）。
+	notifyReachable(flowHost(f))
 }
 
 // RequestError fires when a request through an established MITM tunnel fails. If
@@ -440,10 +442,18 @@ func (s *sink) Response(f *mproxy.Flow) {
 func (s *sink) RequestError(f *mproxy.Flow, err error) {
 	s.t.reportUpstreamFailure(err)
 	s.t.maybePassthrough(f, err)
+	// P2-1 可达性被动观察：非代理自身错误（连接拒绝/DNS 失败/超时）= 目标真实
+	// 不可达。排除 proxyCausedErr（HTTP/2 处理、HEAD-with-body、协议错误等代理
+	// 自身问题，目标实际可达，不能误判为"不可达"）。
+	if !proxyCausedErr(err) {
+		notifyUnreachable(flowHost(f))
+	}
 }
 
-func (s *sink) HTTPConnectError(_ *mproxy.Flow, err error) {
+func (s *sink) HTTPConnectError(f *mproxy.Flow, err error) {
 	s.t.reportUpstreamFailure(err)
+	// P2-1 可达性被动观察：CONNECT 失败 = 目标拒绝/不可达（不可达侧观测）。
+	notifyUnreachable(flowHost(f))
 }
 
 // maybePassthrough marks a host to be tunneled transparently on the next

@@ -203,3 +203,46 @@ func TestTreadmillPromptIntegration(t *testing.T) {
 	}
 	ClearTreadmillEnvSuspect()
 }
+
+// TestTreadmillResetFromProbes P2-1：可达→不可达跳变（≤resetWindow）→ reset 信号。
+// 这是白泽不驻留定位下的诚实降级：以"白泽观察到的目标服务先可达、随后不可达"
+// 作为"被访问过的欺骗主机回收下线"的观测（一正一反，与 instantiation 共用 probes 流）。
+func TestTreadmillResetFromProbes(t *testing.T) {
+	o := NewTreadmillObserver()
+	now := time.Now()
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: true, Time: now})
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: false, Time: now.Add(5 * time.Minute)})
+	v := o.EvaluateTreadmillRisk()
+	if !hasTreadmillSignal(v.Signals, "reset") {
+		t.Fatalf("可达→不可达（≤30min）应命中 reset，got %v", v.Signals)
+	}
+}
+
+// TestTreadmillResetWindowExceeded：可达→不可达但超过 resetWindow → 不判 reset
+// （可能是任务级观察的自然结束，非回收重建）。
+func TestTreadmillResetWindowExceeded(t *testing.T) {
+	o := NewTreadmillObserver()
+	now := time.Now()
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: true, Time: now})
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: false, Time: now.Add(2 * time.Hour)})
+	v := o.EvaluateTreadmillRisk()
+	if hasTreadmillSignal(v.Signals, "reset") {
+		t.Fatalf("超过 resetWindow（30min）不应判 reset，got %v", v.Signals)
+	}
+}
+
+// TestTreadmillProbeNoResetOnReachable：仅有不可达→可达（无可达→不可达）→ 不判
+// reset（方向反了，是 instantiation 而非回收）。
+func TestTreadmillProbeNoResetOnReachable(t *testing.T) {
+	o := NewTreadmillObserver()
+	now := time.Now()
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: false, Time: now})
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: true, Time: now.Add(5 * time.Second)})
+	v := o.EvaluateTreadmillRisk()
+	if hasTreadmillSignal(v.Signals, "reset") {
+		t.Fatalf("不可达→可达不应判 reset，got %v", v.Signals)
+	}
+	if !hasTreadmillSignal(v.Signals, "instantiation") {
+		t.Fatalf("不可达→可达（≤15s）应命中 instantiation，got %v", v.Signals)
+	}
+}

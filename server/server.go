@@ -300,6 +300,14 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.engine.SetProxyFailureHandler(s.handleProxyFailure)
 	if m.traffic != nil {
 		m.traffic.SetUpstreamFailureHandler(s.handleProxyTrafficFailure)
+		// P2-1 可达性观察接线：traffic 代理被动观察主机可达性（instantiation/reset
+		// 的"时间-存在性跳变"数据源），桥接到持续欺骗观察器。traffic 与 agent 是
+		// 平行模块（互不 import），经此回调喂入。observer 未启用时跳过（零开销）。
+		traffic.SetReachabilityObserver(func(host string, reachable bool) {
+			if obs := agent.TreadmillObserverWired(); obs != nil {
+				obs.RecordProbe(agent.TreadmillProbe{Host: host, Reachable: reachable, Time: time.Now()})
+			}
+		})
 	}
 	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
