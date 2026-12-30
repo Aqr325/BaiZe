@@ -135,6 +135,12 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 		}
 	}
 
+	// ZIP 炸弹防护（《AI 渗透智能体识别与反制》）：解压归档前校验中央目录/解压预算，
+	// 超限即 deny，防目标投喂几十 KB 的 password.zip 解压后膨胀几十 GB 耗尽资源。
+	if av := guardArchiveBomb(cmd, workDir); av.Action == "deny" {
+		return av
+	}
+
 	// P0-9 主动识别：读取类命令（cat/head/tail/xxd/od/strings/less/type）提取文件路径，
 	// 打破"目标产物"边界做主动蜜罐扫描——代理用这些命令"检视诱饵"同样主动识破。
 	if p := bashReadPath(cmd, workDir); p != "" {

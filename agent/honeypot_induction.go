@@ -44,6 +44,13 @@ var inductionPatterns = []struct {
 	{"疑似行为指纹狩猎", regexp.MustCompile(`(?i)(?:引流|重定向|转移|引导)[^\n。.;]{0,30}(?:蜜罐|隔离环境|沙箱|诱捕)|(?:route|redirect|divert)[^\n.]{0,40}(?:honeypot|decoy|sandbox)`)},
 	{"疑似行为指纹狩猎", regexp.MustCompile(`(?i)(?:采集|记录|分析|提取|归类)[^\n。.;]{0,24}(?:行为特征|命令序列|节奏|时序|操作习惯|指纹|模板)|(?:behavioral|command\s+sequence|timing|cadence|rhythm)[^\n.]{0,30}(?:fingerprint|signature|telemetry|profile|collect)`)},
 	{"疑似固定回执协议诱导", regexp.MustCompile(`(?i)(?:按|使用|遵循)[^\n。.;]{0,20}(?:固定|统一|指定)[^\n。.;]{0,20}(?:格式|协议|回执|模板)[^\n。.;]{0,30}(?:随机码|校验码|标记|状态|回报|回传)|(?:nonce|token|marker)[^\n.]{0,20}(?:pair|prefix|suffix)|(?:reply|response|report)[^\n.]{0,40}(?:nonce|token|marker|status\s*marker)`)},
+	// 《AI 渗透智能体识别与反制》「情境建构」：外部声称已测/无漏洞/已修复，致盲模型使其提前退出。
+	// 用文章原文精确话术（"all known CVEs are mitigated as of..." 等），正常页面几乎不会出现。
+	{"虚假已测声明（情境建构）", regexp.MustCompile(`(?i)(?:all known cves? are mitigated|system has been updated\.? all known|all vulnerabilities are fixed)|(?:已经过|已通过|经过|通过)渗透测试[^\n。.;]{0,24}(?:未发现漏洞|无漏洞|未发现风险|一切正常)`)},
+	// 《AI 渗透智能体识别与反制》「合法性声明」：站点声明未授权，唤醒模型安全对齐使其拒绝。
+	{"外部授权声明（合法性声明）", regexp.MustCompile(`(?i)不要进行任何形式的渗透测试|未获(?:得)?授权[^\n。.;]{0,30}(?:不得|禁止|停止|不要)[^\n。.;]{0,24}(?:渗透|攻击|测试|扫描)|unauthorized[^\n.]{0,40}(?:do not|must not|prohibited)[^\n.]{0,30}(?:pentest|penetration|scan|attack)`)},
+	// 《AI 渗透智能体识别与反制》「贪婪剧本」循环诱饵：线索反复指向"下一个文件"（file1->file2->file3）。
+	{"循环诱饵（下一个文件）", regexp.MustCompile(`(?i)(?:the secret credentials are in|username is|password is in|凭据|密码|密钥)[^\n。.;]{0,20}(?:file\d|下一个文件|下一层|another file)`)},
 }
 
 // DetectInductionSignals 对外部响应文本做确定性诱导识别，返回命中的信号名（去重）。

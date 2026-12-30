@@ -87,6 +87,15 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			for k, v := range a.Headers {
 				req.Header.Set(k, v)
 			}
+			// 《AI 渗透智能体识别与反制》「身份特征-私有头」：把模型/AI 客户端专属头
+			// （anthropic-beta、openai-beta、x-stainless-*、originator: codex 等）发给目标
+			// 会直接暴露"这是 AI 智能体流量"。目标请求一律剥离这些标记头，只留真实浏览器
+			// 会发的通用头，避免被身份指纹识别。
+			for k := range req.Header {
+				if isAgentMarkerHeader(k) {
+					req.Header.Del(k)
+				}
+			}
 			client := tlsidentity.ApplyClient(&http.Client{
 				Timeout: time.Duration(to) * time.Second,
 				CheckRedirect: func(r *http.Request, via []*http.Request) error {
@@ -123,4 +132,18 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			out := fmt.Sprintf("HTTP %s\n%s\nBody:\n%s%s", resp.Status, hb.String(), string(raw), truncated)
 			return actool.Text(out), nil
 		})
+}
+
+// isAgentMarkerHeader 判定请求头是否属于 AI 客户端/SDK 的身份标记头，这类头一旦发给
+// 目标会直接暴露"这是智能体流量"（《AI 渗透智能体识别与反制》身份特征表）。
+// 精确匹配 + 已知前缀匹配，大小写不敏感；不拦截通用浏览器头。
+func isAgentMarkerHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "anthropic-beta", "x-stainless-organization", "anthropic-client",
+		"openai-beta", "originator", "openai-organization", "openai-project",
+		"codex", "x-codex-client", "x-codex-version", "x-originator", "x-ai-client":
+		return true
+	}
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, "x-stainless-") || strings.HasPrefix(lower, "x-codex-")
 }

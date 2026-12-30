@@ -15,6 +15,7 @@ require (
 	github.com/projectdiscovery/goflags v0.2.2
 	github.com/projectdiscovery/httpx v1.12.0
 	github.com/projectdiscovery/katana v1.8.0
+	github.com/refraction-networking/utls v1.8.2
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0
@@ -170,7 +171,6 @@ require (
 	github.com/projectdiscovery/useragent v0.0.110 // indirect
 	github.com/projectdiscovery/utils v0.11.17 // indirect
 	github.com/projectdiscovery/wappalyzergo v0.3.11 // indirect
-	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/remeh/sizedwaitgroup v1.0.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect

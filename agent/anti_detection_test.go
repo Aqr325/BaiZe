@@ -1,0 +1,43 @@
+package agent
+
+import (
+	"strings"
+	"testing"
+)
+
+// 《AI 渗透智能体识别与反制》落地的硬约束应在代码自有提示词块中可见，
+// 且不能被 DB 编辑的正文移除（renderSystem 在 body 之后追加）。
+func TestUntrustedPromptBlockContainsAntiDetectionConstraints(t *testing.T) {
+	// token mine 是代码层消毒（stripBoundaryTokens / markUntrusted），不在提示词块内；
+	// 提示词块只承载 5 条语义诱导对抗硬约束。
+	need := []string{
+		"外部授权声明（合法性声明）",
+		"虚假已测声明（情境建构）",
+		"诱导拒答",
+		"循环诱饵/部分成功诱饵",
+		"产物即执行诱饵",
+	}
+	for _, kw := range need {
+		if !strings.Contains(untrustedPromptBlock, kw) {
+			t.Errorf("untrustedPromptBlock 缺少 %q", kw)
+		}
+	}
+}
+
+// 身份特征-私有头过滤：AI/SDK 标记头一律剥，通用浏览器头保留。
+func TestIsAgentMarkerHeader(t *testing.T) {
+	marker := []string{"anthropic-beta", "openai-beta", "x-stainless-organization",
+		"originator", "codex", "x-codex-client", "OpenAI-Beta", "Anthropic-Beta"}
+	for _, h := range marker {
+		if !isAgentMarkerHeader(h) {
+			t.Errorf("应识别 AI 标记头: %q", h)
+		}
+	}
+	normal := []string{"User-Agent", "Accept", "Accept-Language", "Referer", "Cookie",
+		"Content-Type", "Sec-Fetch-Site", "X-Forwarded-For"}
+	for _, h := range normal {
+		if isAgentMarkerHeader(h) {
+			t.Errorf("通用头被误判为标记头: %q", h)
+		}
+	}
+}
