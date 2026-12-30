@@ -157,6 +157,11 @@ func renderSystem(agentKey, def string, vars any) string {
 	}
 	if untrustedOn() {
 		out += "\n\n" + untrustedPromptBlock
+		if tb := TreadmillEnvBlock(); tb != "" {
+			// 运行时持续欺骗环境检测（watchdog 喂入）——动态追加，非 const。
+			// 仅当检测器命中信号时非空，环境干净时保持零开销。
+			out += "\n\n" + tb
+		}
 	}
 	return out
 }

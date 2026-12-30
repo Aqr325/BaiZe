@@ -404,6 +404,10 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			if cb := agent.CredentialRecorded(); cb != nil {
 				cb()
 			}
+			// P1 接线：持续欺骗观察器——凭据成功即"成功事件"，喂入并做目标相关性判定。
+			if obs := agent.TreadmillObserverWired(); obs != nil {
+				feedTreadmillSuccess(pg, obs, ctx, taskID, input)
+			}
 		}
 		return item.ID, nil
 	})

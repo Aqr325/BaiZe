@@ -419,6 +419,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		})
 		s.seedCredentialProcessor()
 		go s.runCredentialProcessor(s.ctx) // 同步传参：s.ctx 在 New 执行期求值，先于测试改写
+		// P1 接线：持续欺骗观察器——创建、接线、启动周期评估 watchdog。
+		// 凭据成功经 IntelligenceRecord 回调喂入（assembly.go），watchdog 周期
+		// EvaluateTreadmillRisk，命中信号置环境可疑标记 → prompt 层 fail-safe 提示。
+		treadmillObs := agent.NewTreadmillObserver()
+		agent.SetTreadmillObserver(treadmillObs)
+		go runTreadmillWatchdog(s.ctx, treadmillObs)
 	}
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	s.wireEgressAllowlist()   // P2-1 运营方出网白名单:注入 webfetch 校验器

@@ -4,6 +4,7 @@ package agent
 // 覆盖四类程序化痕迹信号 + 聚合 suspect 判定 + 空观察器。
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,4 +134,72 @@ func hasTreadmillSignal(signals []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// TestTreadmillWiring 接线往返：SetTreadmillObserver/TreadmillObserverWired + nil 清除。
+func TestTreadmillWiring(t *testing.T) {
+	SetTreadmillObserver(nil)
+	if TreadmillObserverWired() != nil {
+		t.Fatalf("初始应未接线，got non-nil")
+	}
+	obs := NewTreadmillObserver()
+	SetTreadmillObserver(obs)
+	if TreadmillObserverWired() != obs {
+		t.Fatalf("接线后应返回同一实例")
+	}
+	SetTreadmillObserver(nil)
+	if TreadmillObserverWired() != nil {
+		t.Fatalf("nil 应清除接线")
+	}
+}
+
+// TestTreadmillEnvBlockStates 环境标记三态：
+//   - 未标记 → 空块（prompt 零开销）；
+//   - 弱信号 → 含"保持观察"；
+//   - suspect → 含"持续欺骗环境检测" + fail-safe 建议。
+func TestTreadmillEnvBlockStates(t *testing.T) {
+	ClearTreadmillEnvSuspect()
+	if b := TreadmillEnvBlock(); b != "" {
+		t.Fatalf("未标记应返回空块，got %q", b)
+	}
+
+	// 弱信号（单 puzzle_reuse，非 suspect）
+	weak := TreadmillVerdict{Suspect: false, Signals: []string{"puzzle_reuse"}, Confidence: 0.2, Observed: 3}
+	SetTreadmillEnvSuspect(weak)
+	if b := TreadmillEnvBlock(); b == "" || !strings.Contains(b, "保持观察") {
+		t.Fatalf("弱信号块应含'保持观察'，got %q", b)
+	}
+
+	// suspect 强信号
+	strong := TreadmillVerdict{Suspect: true, Signals: []string{"reset", "instantiation"}, Confidence: 0.85, Observed: 5,
+		Advice: "命中强信号，建议 fail-safe 断连并自动取证撤退（不恋战）。"}
+	SetTreadmillEnvSuspect(strong)
+	if b := TreadmillEnvBlock(); b == "" || !strings.Contains(b, "持续欺骗环境检测") || !strings.Contains(b, "fail-safe") {
+		t.Fatalf("suspect 块应含'持续欺骗环境检测'+'fail-safe'，got %q", b)
+	}
+	ClearTreadmillEnvSuspect()
+	if b := TreadmillEnvBlock(); b != "" {
+		t.Fatalf("清除后应返回空块，got %q", b)
+	}
+}
+
+// TestTreadmillPromptIntegration prompt 集成：环境可疑标记时 renderSystem 输出
+// 动态追加持续欺骗块；环境干净时不追加。untrustedPromptBlock 的追加受
+// UntrustedMarkingEnabled 门控（untrustedOn），测试需先接线该开关。
+func TestTreadmillPromptIntegration(t *testing.T) {
+	SetUntrustedMarkingEnabled(func() bool { return true })
+	t.Cleanup(func() { SetUntrustedMarkingEnabled(nil) })
+	ClearTreadmillEnvSuspect()
+	clean := mainAgentSystem("测试目标", "/tmp", "/tmp", 1)
+	if strings.Contains(clean, "持续欺骗环境检测") {
+		t.Fatalf("环境干净时 prompt 不应含持续欺骗块")
+	}
+
+	SetTreadmillEnvSuspect(TreadmillVerdict{Suspect: true, Signals: []string{"reset"}, Confidence: 0.85, Observed: 4,
+		Advice: "命中强信号，建议 fail-safe 断连并自动取证撤退（不恋战）。"})
+	sus := mainAgentSystem("测试目标", "/tmp", "/tmp", 1)
+	if !strings.Contains(sus, "持续欺骗环境检测") {
+		t.Fatalf("环境可疑时 prompt 应含持续欺骗块")
+	}
+	ClearTreadmillEnvSuspect()
 }

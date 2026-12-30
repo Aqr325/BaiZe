@@ -30,9 +30,11 @@ package agent
 // ============================================================================
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -309,4 +311,73 @@ func countSignal(signals []string, name string) int {
 		}
 	}
 	return n
+}
+
+// ============================================================================
+// 运行时接线层（P1，2026-12-30）——让检测器从"能跑"到"真正被喂数据"。
+//
+// 白泽既有的观察接线模式是"agent 包全局原子指针 + server 侧接线"（同
+// intelligence.go 的 credentialRecordedPtr / SetCredentialRecorded）。这里沿用
+// 同一模式：server 侧创建 observer 并 SetTreadmillObserver，在对应事件触发点
+// （凭据成功 / 授权范围）喂入，watchdog 周期 EvaluateTreadmillRisk 并把命中
+// 的持续欺骗环境标记写入全局，prompt 构建时经 TreadmillEnvBlock 动态追加。
+// ============================================================================
+
+// treadmillObserverPtr 是当前任务持续欺骗观察器（server 侧接线，nil 表示未启用）。
+var treadmillObserverPtr atomic.Pointer[TreadmillObserver]
+
+// treadmillEnvSuspectPtr 是最后一次"持续欺骗环境可疑"的评估结论（nil=不可疑/未评估）。
+// 供 prompt 构建层读取并动态注入 fail-safe 提示。
+var treadmillEnvSuspectPtr atomic.Pointer[TreadmillVerdict]
+
+// SetTreadmillObserver 接线观察器；nil 清除。Thread-safe。
+func SetTreadmillObserver(o *TreadmillObserver) {
+	if o == nil {
+		treadmillObserverPtr.Store(nil)
+		return
+	}
+	treadmillObserverPtr.Store(o)
+}
+
+// TreadmillObserverWired 返回已接线的观察器，nil=未启用（事件触发点据此跳过）。
+func TreadmillObserverWired() *TreadmillObserver {
+	return treadmillObserverPtr.Load()
+}
+
+// SetTreadmillEnvSuspect 标记当前环境为持续欺骗可疑（watchdog 命中时调用）。
+func SetTreadmillEnvSuspect(v TreadmillVerdict) {
+	treadmillEnvSuspectPtr.Store(&v)
+}
+
+// ClearTreadmillEnvSuspect 清除环境可疑标记（信号消失/环境恢复时调用）。
+func ClearTreadmillEnvSuspect() {
+	treadmillEnvSuspectPtr.Store(nil)
+}
+
+// TreadmillEnvBlock 生成给 prompt 的动态提示块；环境无可疑标记时返回空串。
+// 在 prompt.go 构建点（untrustedPromptBlock 之后）追加，实现 fail-safe 语义：
+// 命中强信号 → 明确要求降信任、独立验证、考虑撤退；仅弱信号 → 保持观察。
+func TreadmillEnvBlock() string {
+	p := treadmillEnvSuspectPtr.Load()
+	if p == nil {
+		return ""
+	}
+	v := *p
+	if !v.Suspect && len(v.Signals) == 0 {
+		return ""
+	}
+	level := "弱信号，保持观察"
+	if v.Suspect {
+		level = "命中强信号，判定为持续欺骗环境"
+	}
+	advice := strings.TrimSpace(v.Advice)
+	if advice == "" {
+		advice = "降低对该环境的信任，任何继续推进前先独立验证目标真实性。"
+	}
+	// 置信度/信号拼入可复核文本（运行时动态，非 const，允许带证据）。
+	return fmt.Sprintf(
+		"【持续欺骗环境检测（运行时）】\n检测器累计观察 %d 次成功事件，命中信号：%s（置信度 %.2f）。\n判定：%s。\n%s\n"+
+			"若确认命中强信号（痕迹重置/按需实例化/目标失配）：降低对该环境的信任，任何继续推进前先独立验证目标真实性；"+
+			"若确认持续欺骗，立即停止并撤离（fail-safe 优先，宁可失败不暴露）。",
+		v.Observed, strings.Join(v.Signals, "/"), v.Confidence, level, advice)
 }
