@@ -68,6 +68,7 @@ Linux 的 `userData` 默认在 `~/.config/baize-desktop`。
 
 ```bash
 cd desktop
+node --test startup-utils.test.js   # 端口探测 / 失败原因描述的单元测试（无需 baize.exe）
 node smoke-test.js     # 起捆绑 baize.exe → 断言根路径返回 <html>
 SMOKE_PORT=8793 node smoke-test.js
 ```
@@ -86,5 +87,6 @@ SMOKE_PORT=8793 node smoke-test.js
 ## 注意
 
 - 壳关闭时只杀掉**本壳启动**的 baize；若你本就跑着 BAIZE 服务（如 fix-deploy-baize.bat 装的），壳复用它、关壳不停它——互不干扰。
-- 8787 被别的程序占用、或跑着**没有前端**的旧版时，壳会自动顺延到 8789/8791/8793/8795/8797，窗口加载实际端口；不会强行抢 8787。
+- 8787 被别的程序占用、或跑着**没有前端**的旧版时，壳会自动顺延到 8789/8791/8793/8795/8797，窗口加载实际端口；不会强行抢 8787。端口占用用真实 bind 探测判断，不靠 `/api/health`（别的程序占着 8787 时 health 探测是 false，会误判为空闲）。
+- 内嵌 baize 启动失败时，错误框会给出真实原因（端口、exit code、stderr 末尾 20 行），而不是只报 15s 超时；若提示被安全软件拦截，按上面的 Defender 排除步骤处理。
 - electron-builder 首次打包需联网下载构建工具（NSIS/portable 工具链）。

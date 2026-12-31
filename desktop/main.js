@@ -17,6 +17,7 @@ const { spawn } = require("child_process");
 const http = require("http");
 const path = require("path");
 const fs = require("fs");
+const { pickFreePort, isPortFree, describeStartupFailure } = require("./startup-utils");
 
 const BAIZE_URL = process.env.BAIZE_URL || "http://127.0.0.1:8787";
 const BAIZE_HOST = process.env.BAIZE_HOST || "127.0.0.1";
@@ -180,16 +181,6 @@ function probeRoot(base, timeoutMs = 2000) {
   });
 }
 
-// 找一个未被占用的端口（默认端口被占时顺延，避免启动失败）。
-async function pickFreePort(candidates) {
-  for (const p of candidates) {
-    if (!(await checkHealth(`http://${BAIZE_HOST}:${p}`))) {
-      return p;
-    }
-  }
-  return candidates[candidates.length - 1];
-}
-
 // 确保有一个「带前端」的 baize 在跑，返回实际要加载的 URL。
 async function ensureBaize() {
   const root = await probeRoot(BAIZE_URL);
@@ -201,6 +192,8 @@ async function ensureBaize() {
     console.log(
       `[baize-desktop] ${BAIZE_URL} 在跑但根路径无前端页面（旧版/未内嵌，片段："${root.snippet}"），改用备用端口启动捆绑版`
     );
+  } else if (!(await isPortFree(BAIZE_PORT, BAIZE_HOST))) {
+    console.log(`[baize-desktop] ${BAIZE_PORT} 已被其它程序占用，改用备用端口启动捆绑版`);
   }
 
   const exe = resolveBaizeExe();
@@ -230,6 +223,7 @@ async function ensureBaize() {
   console.log(
     `[baize-desktop] 启动 ${exe} (-addr ${BAIZE_HOST}:${port} -data ${dataDir} -proxy ${BAIZE_PROXY}, cwd=${configDir})`
   );
+  // stderr 留作证据：秒退时把它贴进错误框，而不是只报「超时」。
   baizeProc = spawn(
     exe,
     [
@@ -242,9 +236,21 @@ async function ensureBaize() {
     ],
     // cwd 指向 config.json 所在目录：baize 会读 <cwd>/config.json 的数据库配置。
     // 无 config.json 时 baize 会退出（需先配数据库或启动 BAIZE 服务）。
-    { stdio: "ignore", windowsHide: true, cwd: configDir }
+    { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, cwd: configDir }
   );
   startedByUs = true;
+
+  let stderrBuf = "";
+  baizeProc.stderr?.setEncoding("utf8");
+  baizeProc.stderr?.on("data", (d) => {
+    stderrBuf = (stderrBuf + d).slice(-16384);
+  });
+
+  // 启动失败（被安全软件拦、文件缺失、无执行位）走 exit，而不是 15s 超时。
+  const exited = new Promise((resolve) => {
+    baizeProc.once("error", (err) => resolve({ error: err }));
+    baizeProc.once("exit", (code, signal) => resolve({ code, signal }));
+  });
 
   baizeProc.on("error", (err) => {
     console.error("[baize-desktop] baize 进程错误:", err);
@@ -253,15 +259,28 @@ async function ensureBaize() {
     console.log(`[baize-desktop] baize 进程退出 code=${code}`);
   });
 
-  // 轮询等待就绪（最多 15s）。
+  // 轮询等待就绪（最多 15s），子进程一旦退出立刻失败并带上原因。
+  // Promise.race 让「退出」即刻打断等待，不必等满 15s 超时。
   for (let i = 0; i < 30; i++) {
     if (await checkHealth(target)) {
       console.log(`[baize-desktop] baize 就绪于 ${target}（${(i + 1) * 0.5}s）`);
       return target;
     }
-    await sleep(500);
+    const failure = await Promise.race([exited, sleep(500).then(() => null)]);
+    if (failure) {
+      throw new Error(
+        describeStartupFailure({
+          exe,
+          target,
+          stderrTail: stderrBuf,
+          ...failure,
+        })
+      );
+    }
   }
-  throw new Error(`baize 启动超时（15s 内 ${target} 未就绪）`);
+  throw new Error(
+    describeStartupFailure({ exe, target, stderrTail: stderrBuf, timedOut: true })
+  );
 }
 
 function createWindow(target) {
@@ -291,6 +310,8 @@ app.whenReady().then(async () => {
     const target = await ensureBaize();
     createWindow(target);
   } catch (err) {
+    // 失败原因（端口占用 / 秒退 / Defender 拦截 / 超时）已由 ensureBaize 写进 message，
+    // 原样展示，避免用户只看到一句「启动失败」。
     dialog.showErrorBox("Baize 启动失败", String(err.message || err));
     app.quit();
   }
