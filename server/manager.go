@@ -590,6 +590,10 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		return nil, err
 	}
 	auditLedgerDir = filepath.Join(dir, "audit")
+	// 独立带外熔断开关（HKMA 5+2 参考架构 §3）：<dataDir>/KILL_SWITCH 存在即熔断——
+	// 运维在宿主机 touch 该文件即可拉闸（不经过 LLM 决策链、不依赖控制台/API 进程存活）。
+	// 挂全局默认后所有 Guard 自动生效，一处拉闸全任务硬拒。
+	guard.SetDefaultKillSwitch(guard.NewKillSwitch(filepath.Join(dir, "KILL_SWITCH")))
 	dsn, source, err := pgdb.DSN()
 	if err != nil {
 		return nil, err

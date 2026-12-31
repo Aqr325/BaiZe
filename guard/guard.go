@@ -105,6 +105,23 @@ type Guard struct {
 	// BAIZE_AUTONOMY_LEVEL（见 autonomy_level.go）。
 	autonomy    AutonomyLevel
 	autonomySet bool
+	// killSwitch is the 独立带外熔断开关 (HKMA 5+2 §3): an operator-controlled
+	// master trip that vetoes every tool call before any other gate. nil falls
+	// back to DefaultKillSwitch() (atomic global), so one trip at the server
+	// level covers every task without per-task wiring.
+	killSwitch *KillSwitch
+}
+
+// SetKillSwitch installs a per-guard 带外熔断开关. nil = use DefaultKillSwitch().
+func (g *Guard) SetKillSwitch(k *KillSwitch) { g.killSwitch = k }
+
+// killSwitchForGate returns the kill switch this gate should consult:
+// per-guard override first, then the process-wide default.
+func (g *Guard) killSwitchForGate() *KillSwitch {
+	if g.killSwitch != nil {
+		return g.killSwitch
+	}
+	return DefaultKillSwitch()
 }
 
 // SetDenyConstraintCheck installs a live check for this task's deny constraints.
@@ -210,6 +227,17 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	convID := intercept.ConvIDFromContext(ctx)
+
+	// --- -1. 独立带外熔断开关（HKMA 5+2 参考架构 §3）：一票否决，位于所有门禁之前。 ---
+	// 人在系统外拉闸（touch <dataDir>/KILL_SWITCH 或 POST /api/killswitch/trip）后，
+	// 全部工具调用硬拒——含 A0 只读、含无人值守 A3 放宽、含 L4 护栏内自治。
+	// 文件存在性每次现查：不缓存、不依赖控制台进程或 LLM 决策链存活。
+	if ks := g.killSwitchForGate(); ks != nil {
+		if tripped, reason := ks.Tripped(); tripped {
+			g.record(ev.ToolName, "block", "独立带外熔断开关已触发："+reason, surfaceCommand(ev.ToolName, ev.Input))
+			return g.block(ev.ToolName, systemBlockMessage("独立带外熔断开关已被操作员触发（"+reason+"）：平台已硬阻断全部动作，等待操作员复位"), "")
+		}
+	}
 
 	// P3 检测器不可用降级：拦截规则加载失败（DB 异常）时，检测器不可用 ≠ "无限制"。
 	// 高危动作按安全默认拒绝（fail-safe），低危放行但留痕告警——避免静默放行。

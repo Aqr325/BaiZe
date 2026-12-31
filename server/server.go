@@ -1200,6 +1200,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/audit", s.getAudit)
 	mux.HandleFunc("GET /api/audit/verify", s.verifyAudit)
+	mux.HandleFunc("GET /api/killswitch", s.getKillSwitch)
+	mux.HandleFunc("POST /api/killswitch/trip", s.tripKillSwitch)
+	mux.HandleFunc("POST /api/killswitch/reset", s.resetKillSwitch)
 	mux.HandleFunc("POST /api/gc", s.gc)
 	mux.HandleFunc("GET /api/traffic", s.getTraffic)
 	mux.HandleFunc("GET /api/traffic/hosts", s.getTrafficHosts)
