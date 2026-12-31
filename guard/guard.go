@@ -99,6 +99,12 @@ type Guard struct {
 	// (≥阈值) or declared surfaces go untested, a non-blocking advisory note is
 	// recorded (提示不阻断，与围栏定位一致). nil = 覆盖率跟踪未启用.
 	coverage *CoverageTracker
+	// autonomy is the operator-declared 分级自治护栏 level (NIST IR 8596 · Thwart
+	// §10.4): L1 观察 / L2 建议 / L3 审批执行 / L4 护栏内自治（默认，零值）。
+	// autonomySet 区分「显式设为 L4」与「未设置」——未设置时回落环境变量
+	// BAIZE_AUTONOMY_LEVEL（见 autonomy_level.go）。
+	autonomy    AutonomyLevel
+	autonomySet bool
 }
 
 // SetDenyConstraintCheck installs a live check for this task's deny constraints.
@@ -232,6 +238,14 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		if res, handled := g.checkSkillContent(ctx, ev); handled {
 			return res
 		}
+	}
+
+	// --- 0.2 自治级别门禁（NIST IR 8596 · Thwart §10.4 分级自治护栏 L1–L4）： ---
+	// 操作员在模型之外声明「智能体被授权自己走到哪一步」：L1 观察只读(A0)、L2 建议
+	// 只读探测(A0–A1)、L3 审批执行(A3+ 强制人工审批)、L4 护栏内自治(默认，既有路径)。
+	// 先于 tierGate：被自治级别挡住的调用不消耗动作预算、不进 Fence 判定。
+	if res, handled := g.autonomyGate(ctx, ev); handled {
+		return res
 	}
 
 	// --- 0.5 动作分级门禁（§5/§7.2）：爆炸半径预算 + 死循环检测。 ---

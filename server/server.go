@@ -4820,6 +4820,7 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 		"entries":      t.Guard.Audit(),
 		"attributions": t.Guard.Attributions(),
 		"chain":        t.Guard.AuditChain(),
+		"autonomy":     t.Guard.AutonomyLevel().String(),
 	})
 }
 
