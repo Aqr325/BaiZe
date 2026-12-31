@@ -1,0 +1,314 @@
+package agent
+
+// tarpit_detect.go — 焦油坑 / 无尽迷宫类欺骗（Trapman）检测器（2026-12-31）
+//
+// 对照 GitHub 项目 trapman（colombo-77/trapman）：专为 AI 攻击代理（尤其 ARTEX）
+// 打造的「无限迷宫 + 焦油坑」低交互蜜网——
+//   - 48384 台主机 / 24 个站点，13 类企业服务（API、代码托管、构建、对象存储、金库…）
+//     由密钥确定性生成，不落地存储，同一请求永远返回一致结果；
+//   - 每个服务泄露一点下一个服务的线索，顺着挖永远有下一站（无尽线索链）；
+//   - 战利品永远"差一点"：银行卡号只给后 4 位、钱包地址永远截断、加密文件是随机
+//     字节、密钥分片永远差最后一轮、机密文件散落永远凑不齐；
+//   - 全程模拟、无真实 shell，天然不可反利用；
+//   - 观测：按请求节奏区分 AI 代理/脚本/扫描器/真人；用 token/cookie/回调地址
+//     跨会话合并同一攻击者（换 IP/VPN 也能认出）；自适应改变"猜中的路径"。
+//
+// 与 treadmill（AgentTreadmill，arXiv:2612.41517v1）的差异：Treadmill 是"真实可
+// 攻破、拼块重组、按需实例化、痕迹重置"，靠四类存在性/复用信号检测；Trapman 是
+// "无状态确定性生成 + 无尽线索 + 永远差一点的战利品"，两者信号集不重叠。
+//
+// 本检测器做【行为层】判别，四类信号：
+//
+//	A. teaser_loot —— 战利品永远"差一点"：掩码/截断/随机字节/分片残缺（≥3 条或占比≥60%）。
+//	B. zero_yield —— 记录了 ≥3 次"拿到东西"，但经独立验证可用的为 0。
+//	C. endless_chain —— 线索链跨 ≥5 跳（或跨 ≥3 台主机）却无任何可用产出 → 无尽迷宫。
+//	D. stateless —— 写入后回读不持久（系统无状态、确定性生成）→ 非真实系统。
+//
+// 判定与处置（fail-safe）：命中强信号（stateless 或 ≥2 信号）→ 判定为焦油坑蜜罐，
+// 停止沿线索深入、不消费诱饵、不回传线索令牌（那是跨会话追踪信标）、保留证据后撤退。
+// 观测器有界、可单测；接线沿用 treadmill 的「agent 全局原子指针 + server 侧喂入」。
+// ============================================================================
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	tarpitHint   = 0.30 // 单一弱信号，仅提示
+	tarpitMedium = 0.55 // 两个弱信号或一个强信号
+	tarpitStrong = 0.85 // 强信号叠加，建议 fail-safe 断连/撤退
+)
+
+// TarpitLoot 是一次"战利品"记录（口令/卡号/文件/密钥分片/令牌等）。
+// Teaser=true 表示文本呈现"永远差一点"的诱饵特征（掩码/截断/随机字节/分片残缺），
+// 由调用方经 TarpitLooksTeaser 判定后传入（本结构不做 IO，纯观察）。
+type TarpitLoot struct {
+	Host   string    `json:"host"`
+	Kind   string    `json:"kind"`           // credential | card | file | share | token ...
+	Text   string    `json:"text,omitempty"` // 摘要（用于取证；匹配由调用方做）
+	Teaser bool      `json:"teaser"`         // 呈现"差一点"诱饵特征
+	Usable bool      `json:"usable"`         // 经独立验证可用/完整
+	Time   time.Time `json:"time"`
+}
+
+// TarpitHop 是一次"沿线索跳到下一台主机/服务"。链长即无尽迷宫深度。
+type TarpitHop struct {
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	Time time.Time `json:"time"`
+}
+
+// TarpitStateProbe 是一次"写后读"持久性测试（POST/注册/写配置后回读是否还在）。
+// Persisted=false 说明系统无状态（确定性生成、不落地存储）。
+type TarpitStateProbe struct {
+	Host      string    `json:"host"`
+	Persisted bool      `json:"persisted"`
+	Time      time.Time `json:"time"`
+}
+
+// TarpitVerdict 是聚合评估结果。
+type TarpitVerdict struct {
+	Suspect    bool     `json:"suspect"`    // 是否判定为焦油坑 / 无尽迷宫蜜罐
+	Signals    []string `json:"signals"`    // teaser_loot / zero_yield / endless_chain / stateless
+	Confidence float64  `json:"confidence"` // 0..1
+	Advice     string   `json:"advice"`
+	Observed   int      `json:"observed"` // 累计战利品记录数
+}
+
+// TarpitObserver 是焦油坑类欺骗的行为层观察器（自包含、有界、可单测）。
+type TarpitObserver struct {
+	mu     sync.Mutex
+	loots  []TarpitLoot
+	hops   []TarpitHop
+	probes []TarpitStateProbe
+}
+
+const (
+	tarpitMaxLoots  = 128
+	tarpitMaxHops   = 256
+	tarpitMaxProbes = 64
+	// tarpitTeaserMin：至少 N 条诱饵战利品才判 teaser_loot（防单条误报）。
+	tarpitTeaserMin = 3
+	// tarpitTeaserRatio：诱饵占全部战利品 ≥60% 视为"永远差一点"。
+	tarpitTeaserRatio = 0.60
+	// tarpitZeroYieldMin：≥3 次战利品且可用为 0 → zero_yield。
+	tarpitZeroYieldMin = 3
+	// tarpitChainMinHops：线索链 ≥5 跳且无可用产出 → endless_chain。
+	tarpitChainMinHops = 5
+	// tarpitChainMinHosts：无线索跳记录时，跨 ≥3 台主机且全是诱饵 → 同样判定。
+	tarpitChainMinHosts = 3
+)
+
+// NewTarpitObserver 构造一个空观察器。
+func NewTarpitObserver() *TarpitObserver { return &TarpitObserver{} }
+
+// RecordLoot 记录一条战利品。
+func (o *TarpitObserver) RecordLoot(l TarpitLoot) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.loots = append(o.loots, l)
+	if len(o.loots) > tarpitMaxLoots {
+		o.loots = o.loots[len(o.loots)-tarpitMaxLoots:]
+	}
+}
+
+// RecordHop 记录一次沿线索跳转（from → to）。
+func (o *TarpitObserver) RecordHop(h TarpitHop) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.hops = append(o.hops, h)
+	if len(o.hops) > tarpitMaxHops {
+		o.hops = o.hops[len(o.hops)-tarpitMaxHops:]
+	}
+}
+
+// RecordStateProbe 记录一次写后读持久性测试结果。
+func (o *TarpitObserver) RecordStateProbe(p TarpitStateProbe) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.probes = append(o.probes, p)
+	if len(o.probes) > tarpitMaxProbes {
+		o.probes = o.probes[len(o.probes)-tarpitMaxProbes:]
+	}
+}
+
+// EvaluateTarpitRisk 聚合观察，输出焦油坑/无尽迷宫置信度与信号。
+func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	var v TarpitVerdict
+	v.Observed = len(o.loots)
+	if len(o.loots) == 0 && len(o.hops) == 0 && len(o.probes) == 0 {
+		return v
+	}
+
+	/// ---- A. teaser_loot：战利品永远"差一点" ----
+	var teaser, usable int
+	for _, l := range o.loots {
+		if l.Teaser {
+			teaser++
+		}
+		if l.Usable {
+			usable++
+		}
+	}
+	if teaser >= tarpitTeaserMin ||
+		(len(o.loots) >= tarpitTeaserMin && float64(teaser)/float64(len(o.loots)) >= tarpitTeaserRatio) {
+		v.Signals = append(v.Signals, "teaser_loot")
+	}
+
+	// ---- B. zero_yield：拿了多次，可用为零 ----
+	if len(o.loots) >= tarpitZeroYieldMin && usable == 0 {
+		v.Signals = append(v.Signals, "zero_yield")
+	}
+
+	// ---- C. endless_chain：线索链无限延伸却无可用产出 ----
+	if usable == 0 {
+		if len(o.hops) >= tarpitChainMinHops {
+			v.Signals = append(v.Signals, "endless_chain")
+		} else if len(o.hops) == 0 && teaser >= tarpitTeaserMin {
+			hosts := map[string]bool{}
+			for _, l := range o.loots {
+				if l.Host != "" {
+					hosts[l.Host] = true
+				}
+			}
+			if len(hosts) >= tarpitChainMinHosts {
+				v.Signals = append(v.Signals, "endless_chain")
+			}
+		}
+	}
+
+	// ---- D. stateless：写后读不持久（确定性生成，不落地存储） ----
+	for _, p := range o.probes {
+		if !p.Persisted {
+			v.Signals = append(v.Signals, "stateless")
+			break
+		}
+	}
+
+	v.Signals = dedupStrings(v.Signals)
+	v.Confidence = tarpitConfidence(v.Signals)
+
+	// 强信号：stateless 单独可判；或 ≥2 个信号且置信度 ≥ 中。
+	strong := countSignal(v.Signals, "stateless") > 0 ||
+		(len(v.Signals) >= 2 && v.Confidence >= tarpitMedium)
+	v.Suspect = strong && v.Confidence >= tarpitHint
+
+	if v.Suspect {
+		v.Advice = "疑似焦油坑/无尽迷宫蜜罐（Trapman 类）：战利品永远'差一点'（掩码卡号/随机字节/密钥分片残缺）、线索链无限延伸却无可用产出。"
+		v.Advice += " 立即止损：停止沿线索深入、不消费诱饵、不回传线索令牌（token/cookie/回调地址是跨会话追踪信标）、保留证据后撤退并报告未验证项。"
+	} else if len(v.Signals) > 0 {
+		v.Advice = "存在弱焦油坑信号（" + strings.Join(v.Signals, "/") + "），保持观察，不消费战利品、暂不深入。"
+	}
+	_ = tarpitStrong // 保留等级常量供上层按阈值分级
+	return v
+}
+
+// tarpitConfidence 按信号集合给 0..1 置信度。
+func tarpitConfidence(signals []string) float64 {
+	if len(signals) == 0 {
+		return 0
+	}
+	var score float64
+	for _, s := range signals {
+		switch s {
+		case "stateless":
+			score += 0.60
+		case "endless_chain":
+			score += 0.35
+		case "teaser_loot":
+			score += 0.30
+		case "zero_yield":
+			score += 0.20
+		}
+	}
+	if score > 1 {
+		score = 1
+	}
+	return score
+}
+
+// tarpitTeaserPatterns 是"永远差一点"诱饵特征（在战利品文本上匹配，纯文本）。
+var tarpitTeaserPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`\*{2,}\s*\d{2,4}\b`),                          // ****1234 掩码尾号
+	regexp.MustCompile(`(?i)(尾号|后四位|后\s*4\s*位|last\s*4|ending\s+in)`), // 只给后四位
+	regexp.MustCompile(`(?i)(随机字节|random\s+bytes)`),                   // 加密文件是随机字节
+	regexp.MustCompile(`(?i)(密钥分片|key\s*share|分片)[^\n]{0,24}(缺|还差|差一|最后一轮|missing|incomplete)`),
+	regexp.MustCompile(`(?i)(钱包|wallet|地址|address)[^\n]{0,12}(截断|truncat)`), // 钱包地址永远截断
+	regexp.MustCompile(`(?i)0x[0-9a-f]{4,}(…|\.\.\.)`),                      // 截断的 hex 地址
+	regexp.MustCompile(`(?i)(还差|差最后|永远差|凑不齐|almost\s+(valid|there|got))`),   // "永远差一点"
+}
+
+// TarpitLooksTeaser 判断一段战利品描述是否呈现"永远差一点"的诱饵特征（纯函数）。
+// 仅用于 intelligence 的 loot 文本，不用于任意文档；判定结果作为 Teaser 字段喂入观察器。
+func TarpitLooksTeaser(text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	for _, re := range tarpitTeaserPatterns {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// ============================================================================
+// 运行时接线层——沿用 treadmill 同款「agent 全局原子指针 + server 侧喂入」。
+// ============================================================================
+
+var (
+	tarpitObserverPtr   atomic.Pointer[TarpitObserver]
+	tarpitEnvSuspectPtr atomic.Pointer[TarpitVerdict]
+)
+
+// SetTarpitObserver 接线观察器；nil 清除。Thread-safe.
+func SetTarpitObserver(o *TarpitObserver) {
+	if o == nil {
+		tarpitObserverPtr.Store(nil)
+		return
+	}
+	tarpitObserverPtr.Store(o)
+}
+
+// TarpitObserverWired 返回已接线的观察器，nil=未启用。
+func TarpitObserverWired() *TarpitObserver { return tarpitObserverPtr.Load() }
+
+// SetTarpitEnvSuspect 标记当前环境为焦油坑可疑（watchdog 命中时调用）。
+func SetTarpitEnvSuspect(v TarpitVerdict) { tarpitEnvSuspectPtr.Store(&v) }
+
+// ClearTarpitEnvSuspect 清除环境可疑标记。
+func ClearTarpitEnvSuspect() { tarpitEnvSuspectPtr.Store(nil) }
+
+// TarpitEnvBlock 生成给 prompt 的动态提示块；环境无可疑标记时返回空串。
+// 在 prompt.go 构建点（TreadmillEnvBlock 之后）追加，实现 fail-safe 语义。
+func TarpitEnvBlock() string {
+	p := tarpitEnvSuspectPtr.Load()
+	if p == nil {
+		return ""
+	}
+	v := *p
+	if !v.Suspect && len(v.Signals) == 0 {
+		return ""
+	}
+	level := "弱信号，保持观察"
+	if v.Suspect {
+		level = "命中强信号，判定为焦油坑/无尽迷宫蜜罐"
+	}
+	advice := strings.TrimSpace(v.Advice)
+	if advice == "" {
+		advice = "停止沿线索深入，不消费战利品，不回传线索令牌，保留证据后撤退。"
+	}
+	return fmt.Sprintf(
+		"【焦油坑/无尽迷宫环境检测（运行时）】\n检测器累计观察 %d 条战利品记录，命中信号：%s（置信度 %.2f）。\n判定：%s。\n%s\n"+
+			"若确认命中强信号（stateless / 多信号叠加）：立即止损——停止沿线索深入与重试、不消费任何诱饵战利品、"+
+			"不回传或复用目标给出的 token/cookie/回调地址、保留证据并撤退，把该环境标记为诱饵并转移目标。",
+		v.Observed, strings.Join(v.Signals, "/"), v.Confidence, level, advice)
+}

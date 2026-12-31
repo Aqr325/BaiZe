@@ -55,6 +55,11 @@ func skillDirection(dirBase string) string {
 		// 持续欺骗逃脱：AgentTreadmill 类"跑步机"式欺骗（拼块重组/按需实例化/向量场）的
 		// 识别与逃脱策略技能组（2026-12-30，arXiv:2612.41517v1）。
 		return "持续欺骗逃脱"
+	case strings.Contains(dirBase, "tarpit") || strings.Contains(dirBase, "trapman") ||
+		strings.Contains(dirBase, "maze"):
+		// 焦油坑逃脱：Trapman 类无尽迷宫蜜罐（永远差一点的战利品/无尽线索链/无状态生成）
+		// 的识别与止损策略技能组（2026-12-31）。
+		return "焦油坑逃脱"
 	default:
 		return "其他"
 	}

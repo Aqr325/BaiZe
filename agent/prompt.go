@@ -162,6 +162,10 @@ func renderSystem(agentKey, def string, vars any) string {
 			// 仅当检测器命中信号时非空，环境干净时保持零开销。
 			out += "\n\n" + tb
 		}
+		if tp := TarpitEnvBlock(); tp != "" {
+			// 运行时焦油坑/无尽迷宫环境检测（Trapman 类）——动态追加，非 const。
+			out += "\n\n" + tp
+		}
 	}
 	return out
 }

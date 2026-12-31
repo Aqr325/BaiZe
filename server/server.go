@@ -433,6 +433,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		treadmillObs := agent.NewTreadmillObserver()
 		agent.SetTreadmillObserver(treadmillObs)
 		go runTreadmillWatchdog(s.ctx, treadmillObs)
+		// 焦油坑/无尽迷宫观察器（Trapman 类）——同一套接线模式。
+		tarpitObs := agent.NewTarpitObserver()
+		agent.SetTarpitObserver(tarpitObs)
+		go runTarpitWatchdog(s.ctx, tarpitObs)
 	}
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	s.wireEgressAllowlist()   // P2-1 运营方出网白名单:注入 webfetch 校验器

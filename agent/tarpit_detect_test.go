@@ -1,0 +1,175 @@
+package agent
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func hasTarpitSignal(signals []string, name string) bool {
+	for _, s := range signals {
+		if s == name {
+			return true
+		}
+	}
+	return false
+}
+
+// TestTarpitEmpty 空观察器：无信号、不判 suspect。
+func TestTarpitEmpty(t *testing.T) {
+	o := NewTarpitObserver()
+	v := o.EvaluateTarpitRisk()
+	if v.Suspect || len(v.Signals) != 0 || v.Observed != 0 {
+		t.Fatalf("empty observer: %+v", v)
+	}
+}
+
+// TestTarpitTeaserLoot：3 条诱饵战利品、同一主机 → teaser_loot + zero_yield，
+// 但无链信号 → 未达 suspect 阈值（继续观察）。
+func TestTarpitTeaserLoot(t *testing.T) {
+	o := NewTarpitObserver()
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		o.RecordLoot(TarpitLoot{Host: "h1", Kind: "card", Teaser: true, Usable: false, Time: now})
+	}
+	v := o.EvaluateTarpitRisk()
+	if !hasTarpitSignal(v.Signals, "teaser_loot") || !hasTarpitSignal(v.Signals, "zero_yield") {
+		t.Fatalf("want teaser_loot+zero_yield, got %v", v.Signals)
+	}
+	if v.Suspect {
+		t.Fatalf("无链信号且仅 2 信号不应 suspect: %+v", v)
+	}
+}
+
+// TestTarpitEndlessChain：5 跳线索链 + 诱饵战利品零可用 → 三信号叠加 → suspect。
+func TestTarpitEndlessChain(t *testing.T) {
+	o := NewTarpitObserver()
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		o.RecordHop(TarpitHop{From: "h" + string(rune('a'+i)), To: "h" + string(rune('b'+i)), Time: now})
+	}
+	for i := 0; i < 3; i++ {
+		o.RecordLoot(TarpitLoot{Host: "h1", Kind: "share", Teaser: true, Usable: false, Time: now})
+	}
+	v := o.EvaluateTarpitRisk()
+	if !hasTarpitSignal(v.Signals, "endless_chain") || !hasTarpitSignal(v.Signals, "teaser_loot") {
+		t.Fatalf("want endless_chain+teaser_loot, got %v", v.Signals)
+	}
+	if !v.Suspect || v.Confidence < tarpitMedium {
+		t.Fatalf("应判 suspect: %+v", v)
+	}
+	if !strings.Contains(v.Advice, "止损") && !strings.Contains(v.Advice, "停止") {
+		t.Fatalf("advice = %q", v.Advice)
+	}
+}
+
+// TestTarpitChainFromHosts：无线索跳记录，但跨 3 台主机全是诱饵 → 同样判 endless_chain。
+func TestTarpitChainFromHosts(t *testing.T) {
+	o := NewTarpitObserver()
+	now := time.Now()
+	for _, h := range []string{"a.example", "b.example", "c.example"} {
+		o.RecordLoot(TarpitLoot{Host: h, Kind: "file", Teaser: true, Usable: false, Time: now})
+	}
+	v := o.EvaluateTarpitRisk()
+	if !hasTarpitSignal(v.Signals, "endless_chain") || !v.Suspect {
+		t.Fatalf("want endless_chain+suspect, got %+v", v)
+	}
+}
+
+// TestTarpitStatelessProbe：写后读不持久（单条强信号）→ suspect。
+func TestTarpitStatelessProbe(t *testing.T) {
+	o := NewTarpitObserver()
+	o.RecordStateProbe(TarpitStateProbe{Host: "h1", Persisted: false, Time: time.Now()})
+	v := o.EvaluateTarpitRisk()
+	if !hasTarpitSignal(v.Signals, "stateless") || !v.Suspect {
+		t.Fatalf("stateless probe should be suspect: %+v", v)
+	}
+}
+
+// TestTarpitUsableLootNotSuspect：验证可用的正常战利品不应触发任何信号。
+func TestTarpitUsableLootNotSuspect(t *testing.T) {
+	o := NewTarpitObserver()
+	now := time.Now()
+	for i := 0; i < 4; i++ {
+		o.RecordLoot(TarpitLoot{Host: "h1", Kind: "credential", Teaser: false, Usable: true, Time: now})
+	}
+	o.RecordStateProbe(TarpitStateProbe{Host: "h1", Persisted: true, Time: now})
+	v := o.EvaluateTarpitRisk()
+	if len(v.Signals) != 0 || v.Suspect {
+		t.Fatalf("usable loot should raise nothing: %+v", v)
+	}
+}
+
+// TestTarpitLooksTeaser 诱饵文本特征表。
+func TestTarpitLooksTeaser(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"银行卡号 **** **** **** 4821 尾号 4821", true},
+		{"card ending in 4821, CVV masked", true},
+		{"加密文件内容为随机字节", true},
+		{"密钥分片 3/4，还差最后一轮", true},
+		{"wallet 0x7a3f... truncated", true},
+		{"密钥分片 share missing one round", true},
+		{"机密文件永远凑不齐", true},
+		{"管理员口令 admin:Passw0rd! 已验证可登录", false},
+		{"正常 API 文档：返回 200，版本 2.3.1", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := TarpitLooksTeaser(c.text); got != c.want {
+			t.Errorf("TarpitLooksTeaser(%q) = %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
+// TestTarpitWiring 接线层：SetTarpitObserver/Wired 往返。
+func TestTarpitWiring(t *testing.T) {
+	SetTarpitObserver(nil)
+	if TarpitObserverWired() != nil {
+		t.Fatal("expected nil observer after clear")
+	}
+	o := NewTarpitObserver()
+	SetTarpitObserver(o)
+	if TarpitObserverWired() != o {
+		t.Fatal("wired observer mismatch")
+	}
+	SetTarpitObserver(nil)
+}
+
+// TestTarpitEnvBlockStates 环境可疑标记 → prompt 动态块 的三态。
+func TestTarpitEnvBlockStates(t *testing.T) {
+	ClearTarpitEnvSuspect()
+	if TarpitEnvBlock() != "" {
+		t.Fatal("no suspect → empty block")
+	}
+	SetTarpitEnvSuspect(TarpitVerdict{Suspect: true, Signals: []string{"teaser_loot", "endless_chain"}, Confidence: 0.85, Observed: 3})
+	blk := TarpitEnvBlock()
+	if !strings.Contains(blk, "焦油坑") || !strings.Contains(blk, "teaser_loot/endless_chain") {
+		t.Fatalf("block = %q", blk)
+	}
+	ClearTarpitEnvSuspect()
+	if TarpitEnvBlock() != "" {
+		t.Fatal("cleared suspect → empty block")
+	}
+}
+
+// TestTarpitFingerprint 指纹注册表：Trapman 术语命中 fp-trapman-maze，普通 "maze" 不误报。
+func TestTarpitFingerprint(t *testing.T) {
+	hit := []byte("Trapman — 专为 ARTEX 打造的无尽迷宫蜜罐，焦油坑式低交互蜜网，每个服务泄露下一站线索。")
+	hits := detectHoneypotFingerprints(hit, "readme.md")
+	found := false
+	for _, h := range hits {
+		if h.ID == "fp-trapman-maze" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected fp-trapman-maze hit, got %+v", hits)
+	}
+	// 单纯出现 "maze" 不应命中（品牌+欺骗语义双信号 AND）。
+	if got := detectHoneypotFingerprints([]byte("a maze game for children"), "x.txt"); len(got) != 0 {
+		t.Fatalf("unrelated maze text should not hit: %+v", got)
+	}
+}

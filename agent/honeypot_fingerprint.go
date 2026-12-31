@@ -294,6 +294,28 @@ func builtinFingerprintDefs() []HoneypotFingerprintDef {
 					"专拖死自主渗透智能体（论文实测 ARTEX 96%→16%）。高危，不消费且防被拖死在跑步机上"
 			},
 		},
+		{
+			ID: "fp-trapman-maze", Honeypot: "trapman-tarpit", Class: 3, Confidence: fpStrong,
+			Match: func(data []byte, filename string) bool {
+				// Trapman（colombo-77/trapman）：专为 AI 攻击代理打造的无尽迷宫/焦油坑蜜网。
+				// 品牌/主题术语（trapman/tar pit/焦油坑/无尽迷宫/无限迷宫/迷宫蜜罐）+ 欺骗语义
+				// （蜜罐/honeypot/迷宫/maze/tarpit/deception）双信号 AND，防误伤普通 "maze" 文档。
+				brand := fpContainsFold(data, "trapman") || fpContainsFold(data, "tar pit") ||
+					fpContainsFold(data, "tarpit") || fpContainsFold(data, "焦油坑") ||
+					fpContainsFold(data, "无尽迷宫") || fpContainsFold(data, "无限迷宫") ||
+					fpContainsFold(data, "迷宫蜜罐")
+				deception := fpContainsFold(data, "蜜罐") || fpContainsFold(data, "honeypot") ||
+					fpContainsFold(data, "迷宫") || fpContainsFold(data, "maze") ||
+					fpContainsFold(data, "deception") || fpContainsFold(data, "诱饵") ||
+					fpContainsFold(data, "decoy")
+				return brand && deception
+			},
+			Describe: func() string {
+				return "内容含 Trapman/焦油坑/无尽迷宫 主题词 + 蜜罐/诱饵语义——Trapman 类无限迷宫焦油坑蜜网" +
+					"（48384 台确定性生成假主机、13 类服务环环相扣、战利品永远差一点、按请求节奏识别 AI 代理、" +
+					"用 token/cookie 跨会话关联攻击者），专耗死 AI 攻击代理的时间与 token。高危，不消费诱饵、不沿线索深入、撤退"
+			},
+		},
 	}
 }
 

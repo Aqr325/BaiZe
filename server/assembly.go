@@ -408,6 +408,10 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			if obs := agent.TreadmillObserverWired(); obs != nil {
 				feedTreadmillSuccess(pg, obs, ctx, taskID, input)
 			}
+			// 焦油坑/无尽迷宫接线：凭据类战利品喂入焦油坑观察器（teaser 特征判定）。
+			if tobs := agent.TarpitObserverWired(); tobs != nil {
+				feedTarpitLoot(pg, tobs, ctx, taskID, input)
+			}
 		}
 		return item.ID, nil
 	})
