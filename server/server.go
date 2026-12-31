@@ -1195,6 +1195,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tokens/usage", s.pgUsageStats) // 全局 llm_usage 聚合（仪表盘新版视图）
 
 	mux.HandleFunc("GET /api/audit", s.getAudit)
+	mux.HandleFunc("GET /api/audit/verify", s.verifyAudit)
 	mux.HandleFunc("POST /api/gc", s.gc)
 	mux.HandleFunc("GET /api/traffic", s.getTraffic)
 	mux.HandleFunc("GET /api/traffic/hosts", s.getTrafficHosts)
@@ -4811,7 +4812,28 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, []any{})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"entries": t.Guard.Audit(), "attributions": t.Guard.Attributions()})
+	writeJSON(w, 200, map[string]any{
+		"entries":      t.Guard.Audit(),
+		"attributions": t.Guard.Attributions(),
+		"chain":        t.Guard.AuditChain(),
+	})
+}
+
+// verifyAudit re-hashes the task's append-only audit ledger end to end and
+// reports whether the hash chain is intact (D-21). A tampered entry surfaces
+// as valid=false with the broken seq/line; a missing ledger as enabled=false.
+func (s *Server) verifyAudit(w http.ResponseWriter, r *http.Request) {
+	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	if t == nil {
+		writeJSON(w, 404, map[string]any{"error": "task not found"})
+		return
+	}
+	rep, err := t.Guard.VerifyAuditLedger()
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"error": err.Error(), "chain": t.Guard.AuditChain()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"report": rep, "chain": t.Guard.AuditChain()})
 }
 
 // gc is a no-op stub (GC not yet implemented in the new asset store).

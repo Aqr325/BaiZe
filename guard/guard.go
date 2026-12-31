@@ -22,13 +22,17 @@ import (
 	"github.com/Autumn-27/norma/hook"
 )
 
-// AuditEntry records one gated tool call.
+// AuditEntry records one gated tool call. Seq/PrevHash/Hash make every entry
+// part of a tamper-evident hash chain (see audit_chain.go, D-21).
 type AuditEntry struct {
-	TS      int64  `json:"ts"`
-	Tool    string `json:"tool"`
-	Action  string `json:"action"` // allow|block
-	Reason  string `json:"reason,omitempty"`
-	Command string `json:"command,omitempty"`
+	TS       int64  `json:"ts"`
+	Tool     string `json:"tool"`
+	Action   string `json:"action"` // allow|block
+	Reason   string `json:"reason,omitempty"`
+	Command  string `json:"command,omitempty"`
+	Seq      int64  `json:"seq"`
+	PrevHash string `json:"prev_hash"`
+	Hash     string `json:"hash"`
 }
 
 // Guard enforces the side-effect policy via agent-core hooks.
@@ -38,6 +42,15 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+	// Tamper-evident audit ledger (D-21). auditSeq/auditHead are the chain tip
+	// (in-memory always; pinned in auditHead even with no ledger attached).
+	// auditFile != nil ⇒ every record is appended + fsynced to auditPath.
+	auditSeq      int64
+	auditHead     string
+	auditFile     *os.File
+	auditPath     string
+	auditFailures int64
+	auditErr      string
 	// hasDenyConstraint reports whether this task has any deny-class operation
 	// constraint. When set and true, every tool call is escalated to human
 	// approval so a natural-language "forbidden operation" boundary is enforced
@@ -707,8 +720,11 @@ func (g *Guard) block(tool, reason, cmd string) hook.Result {
 func (g *Guard) record(tool, action, reason, cmd string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.audit = append(g.audit, AuditEntry{TS: time.Now().Unix(), Tool: tool, Action: action, Reason: reason, Command: cmd})
+	entry := AuditEntry{TS: time.Now().Unix(), Tool: tool, Action: action, Reason: reason, Command: cmd}
+	g.chainLocked(&entry)
+	g.audit = append(g.audit, entry)
 	if len(g.audit) > 2000 {
+		// 内存只留最近 2000 条（裁剪不影响链：Seq 单调递增，账本文件保留全量）。
 		g.audit = g.audit[len(g.audit)-2000:]
 	}
 }

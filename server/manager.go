@@ -571,6 +571,11 @@ func (m *Manager) Enrich() *enrich.Engine { return m.enrich }
 
 // NewManager connects to PostgreSQL and, if proxyAddr is non-empty, starts the
 // traffic-recording proxy. PostgreSQL is required (it is the single data source).
+// auditLedgerDir is the directory holding per-task tamper-evident audit ledgers
+// (D-21: append-only hash chain, <dataDir>/audit/task-<id>.jsonl). Set by
+// NewManager from the data dir; empty disables ledger files (memory-only audit).
+var auditLedgerDir string
+
 func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// Resolve the data dir to an ABSOLUTE path up front. Every data path derives
 	// from it — notably the MITM CA cert, whose path is injected into worker shells
@@ -584,6 +589,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
+	auditLedgerDir = filepath.Join(dir, "audit")
 	dsn, source, err := pgdb.DSN()
 	if err != nil {
 		return nil, err
@@ -1166,6 +1172,14 @@ func unixNanoOrZero(t *time.Time) int64 {
 
 func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor, assets *pgdb.AssetStore) *Task {
 	g := guard.NewWithInterceptor(ic)
+	// 防篡改审计链（HKMA 5+2 · D-21 WORM/哈希链）：每任务一本 append-only 哈希链账本，
+	// 内存环形缓冲裁剪不丢链、任务结束账本仍在。已有账本断链时拒绝续写并记日志
+	// （fail-closed on open），Guard 退回纯内存审计，不静默续接被改过的链。
+	if auditLedgerDir != "" {
+		if err := g.SetAuditLedger(filepath.Join(auditLedgerDir, "task-"+strconv.FormatInt(pt.ID, 10)+".jsonl")); err != nil {
+			log.Printf("[audit] 任务 %d 审计账本挂载失败（退回内存审计）: %v", pt.ID, err)
+		}
+	}
 	// skill 正文拦截（供应链安全审计 §2.1）：把 skill 正文对用户 deny 规则跑一遍，
 	// 正文有毒就不让进 agent 上下文。未注册（无 skillDir）时探针为 nil，回落纯 tool-call 边界。
 	if p := GetSkillContentProbe(); p != nil {
