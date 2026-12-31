@@ -284,10 +284,11 @@ func (e *Engine) doHTTP(id int64, rawURL string) {
 			e.recordHTTP(r)
 		},
 	}
-	// 覆盖 httpx 默认工具 UA（"httpx - Open-source project (...)"）为随机浏览器
-	// UA：httpx 的 SetCustomHeaders 在默认 User-Agent 之后应用，会覆盖它，所以
-	// 目标不会看到工具链标识（第五章工具链指纹规避）。
-	options.CustomHeaders = customheader.CustomHeaders{"User-Agent: " + httpidentity.UserAgent()}
+	// 覆盖 httpx 默认工具 UA（"httpx - Open-source project (...)"）为该主机粘性的
+	// 浏览器 UA：httpx 的 SetCustomHeaders 在默认 User-Agent 之后应用，会覆盖它，
+	// 所以目标不会看到工具链标识（第五章工具链指纹规避）；按 host 固定也避免同一
+	// 目标短时看到多个浏览器档案（行为指纹"身份不稳定"）。
+	options.CustomHeaders = customheader.CustomHeaders{"User-Agent: " + httpidentity.UserAgentForHost(hostOf(rawURL))}
 	if p := e.liveProxy(); p != "" {
 		options.Proxy = p
 	}
@@ -356,8 +357,8 @@ func (e *Engine) doCrawl(id int64, rawURL string) {
 			})
 		},
 	}
-	// 覆盖 katana 默认 UA 为随机浏览器 UA，避免暴露爬虫工具链标识（第五章）。
-	opts.CustomHeaders = goflags.StringSlice{"User-Agent: " + httpidentity.UserAgent()}
+	// 覆盖 katana 默认 UA 为该主机粘性的浏览器 UA，避免暴露爬虫工具链标识（第五章）。
+	opts.CustomHeaders = goflags.StringSlice{"User-Agent: " + httpidentity.UserAgentForHost(hostOf(rawURL))}
 	if p := e.liveProxy(); p != "" {
 		opts.Proxy = p
 	}

@@ -325,7 +325,9 @@ func webFetchRunner(cfg actool.WebFetchConfig) func(context.Context, json.RawMes
 		if err != nil {
 			return actool.Errorf("Error: " + err.Error()), nil
 		}
-		userAgent := httpidentity.UserAgent()
+		// 主机粘性 UA：同一目标始终同一浏览器档案（TLS hello 用同一 HostIndex 配对），
+		// 避免每次请求轮换浏览器/系统造成"身份不稳定"这类行为指纹。
+		userAgent := httpidentity.UserAgentForHost(req.URL.Hostname())
 		req.Header.Set("User-Agent", userAgent)
 		resp, err := client.Do(req)
 		// One direct retry when the proxied attempt failed for a proxy-caused reason.

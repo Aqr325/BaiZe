@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aqr325/BaiZe/internal/httpidentity"
 	"github.com/Aqr325/BaiZe/internal/tlsidentity"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -95,6 +96,12 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 				if isAgentMarkerHeader(k) {
 					req.Header.Del(k)
 				}
+			}
+			// 默认 UA：调用方没指定时补该主机粘性的浏览器 UA。否则 Go 会发
+			// "Go-http-client/1.1"——既是工具链签名，又与下面 uTLS 的浏览器
+			// ClientHello 自相矛盾（UA=Go、JA4=Chrome）。
+			if strings.TrimSpace(req.Header.Get("User-Agent")) == "" {
+				req.Header.Set("User-Agent", httpidentity.UserAgentForHost(u.Hostname()))
 			}
 			client := tlsidentity.ApplyClient(&http.Client{
 				Timeout: time.Duration(to) * time.Second,

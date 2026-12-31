@@ -2,10 +2,11 @@
 // fingerprint (uTLS ClientHello) instead of Go's default client hello, so the
 // handshake is not trivially fingerprinted as a Go tool / scanner by JA3/JA4.
 //
-// The hello ID is sampled from the same vendor distribution as
-// httpidentity.UserAgent's UA pool (Chrome-dominant, some Edge/Firefox, rare
-// Safari) so the TLS fingerprint and the UA stay in the same browser family and
-// never produce a "browser UA + Go TLS" or "Go UA + Chrome TLS" mismatch.
+// The hello is pinned per host via httpidentity.HostIndex: the same key that
+// picks the host's User-Agent also picks the matching browser ClientHello
+// family. Same host → same UA + same TLS family across requests and handshakes
+// (no "UA says Firefox, JA4 says Chrome" mismatch; no rotating family burst);
+// different hosts are independent.
 //
 // Scope: only "target-facing" outbound clients should be wrapped. Infrastructure
 // clients (LLM API, MCP servers, sandbox daemon) talk to services the target
@@ -20,6 +21,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/Aqr325/BaiZe/internal/httpidentity"
 	utls "github.com/refraction-networking/utls"
 )
 
@@ -27,24 +29,39 @@ import (
 // 3 Firefox, 1 Safari. Keep in sync with the UA array ordering.
 const vendorPoolLen = 20
 
-// BrowserHelloID returns a browser ClientHelloID sampled from the same vendor
-// distribution as httpidentity's UA pool. Independent of the UA string, but never
-// a Go-default hello: every sample is a real browser client hello.
+// helloIDForIndex maps a UA-pool index to the ClientHelloID of the same browser
+// family. Vendor ranges mirror httpidentity's sample order: 0-11 Chrome,
+// 12-15 Edge, 16-18 Firefox, 19 Safari.
+func helloIDForIndex(n int) utls.ClientHelloID {
+	switch {
+	case n >= 12 && n <= 15:
+		return utls.HelloEdge_Auto
+	case n >= 16 && n <= 18:
+		return utls.HelloFirefox_Auto
+	case n == 19:
+		return utls.HelloSafari_Auto
+	default:
+		return utls.HelloChrome_Auto
+	}
+}
+
+// BrowserHelloID returns a random browser ClientHelloID sampled from the same
+// vendor distribution as the UA pool. Used where no host context exists;
+// target traffic should prefer BrowserHelloIDForHost so UA and TLS stay paired.
 func BrowserHelloID() utls.ClientHelloID {
 	n, err := rand.Int(rand.Reader, big.NewInt(vendorPoolLen))
 	if err != nil {
 		return utls.HelloChrome_Auto // keep a valid browser hello if entropy fails
 	}
-	switch n.Int64() {
-	case 12, 13, 14, 15: // Edge (4/20)
-		return utls.HelloEdge_Auto
-	case 16, 17, 18: // Firefox (3/20)
-		return utls.HelloFirefox_Auto
-	case 19: // Safari (1/20)
-		return utls.HelloSafari_Auto
-	default: // Chrome (12/20)
-		return utls.HelloChrome_Auto
-	}
+	return helloIDForIndex(int(n.Int64()))
+}
+
+// BrowserHelloIDForHost returns the ClientHelloID that matches the UA pinned to
+// host by httpidentity.UserAgentForHost: same host index → same browser family,
+// so UA and TLS fingerprint never contradict each other and repeated handshakes
+// to one host keep one stable fingerprint instead of rotating across families.
+func BrowserHelloIDForHost(host string) utls.ClientHelloID {
+	return helloIDForIndex(httpidentity.HostIndex(host))
 }
 
 // BrowserTransport clones base and swaps the TLS handshake path to uTLS with a
@@ -124,7 +141,7 @@ func dialBrowserTLS(ctx context.Context, network, addr string, baseDial func(con
 		ucfg.MaxVersion = tc.MaxVersion
 	}
 
-	uconn := utls.UClient(raw, ucfg, BrowserHelloID())
+	uconn := utls.UClient(raw, ucfg, BrowserHelloIDForHost(host))
 	if err := uconn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
 		return nil, err
