@@ -97,9 +97,10 @@ func treadmillScopeHosts(pg *db.DB, taskID int64) []string {
 	return out
 }
 
-// runTreadmillWatchdog 周期评估持续欺骗风险。命中信号 → SetTreadmillEnvSuspect
-// （prompt 层经 TreadmillEnvBlock 动态追加 fail-safe 提示）；信号完全消失 → 清除。
-// 30s 周期、跟随 ctx 退出；评估失败静默（观察器自含锁，无错误路径）。
+// runTreadmillWatchdog 周期评估默认观察器（taskID=0 场景）。命中信号 →
+// SetTreadmillEnvSuspect（prompt 层经 TreadmillEnvBlockFor(0) 动态追加 fail-safe
+// 提示）；信号完全消失 → 清除。30s 周期、跟随 ctx 退出；评估失败静默
+// （观察器自含锁，无错误路径）。
 func runTreadmillWatchdog(ctx context.Context, obs *agent.TreadmillObserver) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -118,6 +119,33 @@ func runTreadmillWatchdog(ctx context.Context, obs *agent.TreadmillObserver) {
 			} else {
 				agent.ClearTreadmillEnvSuspect()
 			}
+		}
+	}
+}
+
+// runTreadmillTaskWatchdogs 周期评估所有已注册的任务级观察器（按任务隔离）：
+// 逐任务 EvaluateTreadmillRisk，命中信号 → SetTreadmillTaskVerdict（只影响该任务
+// 自己的 prompt），信号消失 → ClearTreadmillTaskVerdict。30s 周期、跟随 ctx 退出。
+func runTreadmillTaskWatchdogs(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			agent.ForEachTreadmillTask(func(taskID int64, obs *agent.TreadmillObserver) {
+				v := obs.EvaluateTreadmillRisk()
+				if len(v.Signals) > 0 {
+					agent.SetTreadmillTaskVerdict(taskID, v)
+					if v.Suspect {
+						log.Printf("[treadmill] 任务 %d 持续欺骗环境可疑: signals=%v confidence=%.2f observed=%d advice=%s",
+							taskID, v.Signals, v.Confidence, v.Observed, v.Advice)
+					}
+				} else {
+					agent.ClearTreadmillTaskVerdict(taskID)
+				}
+			})
 		}
 	}
 }

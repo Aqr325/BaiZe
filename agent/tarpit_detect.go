@@ -289,7 +289,10 @@ func TarpitLooksTeaser(text string) bool {
 }
 
 // ============================================================================
-// 运行时接线层——沿用 treadmill 同款「agent 全局原子指针 + server 侧喂入」。
+// 运行时接线层——默认观察器（taskID=0）走全局原子指针，任务级走注册表（按任务
+// 隔离，同 treadmill）。行为证据（loot/hop/probe 记录）严格按任务隔离；唯一例外
+// 是 traffic 可达性 probe（主机级环境证据，traffic sink 层无任务上下文），由
+// server 侧广播给所有已注册任务，见 server/treadmill_wire.go 文档。
 // ============================================================================
 
 var (
@@ -297,7 +300,14 @@ var (
 	tarpitEnvSuspectPtr atomic.Pointer[TarpitVerdict]
 )
 
-// SetTarpitObserver 接线观察器；nil 清除。Thread-safe.
+// tarpitTasks 是任务级观察器注册表：taskID → *TarpitObserver（喂入点懒创建，
+// 任务删除/归档时 RemoveTaskObserver）。
+var tarpitTasks sync.Map // map[int64]*TarpitObserver
+
+// tarpitTaskVerdicts 是任务级"焦油坑环境可疑"结论：taskID → verdict。
+var tarpitTaskVerdicts sync.Map // map[int64]*TarpitVerdict
+
+// SetTarpitObserver 接线默认观察器（仅 taskID=0 场景读取）；nil 清除。Thread-safe。
 func SetTarpitObserver(o *TarpitObserver) {
 	if o == nil {
 		tarpitObserverPtr.Store(nil)
@@ -306,19 +316,102 @@ func SetTarpitObserver(o *TarpitObserver) {
 	tarpitObserverPtr.Store(o)
 }
 
-// TarpitObserverWired 返回已接线的观察器，nil=未启用。
+// TarpitObserverWired 返回已接线的默认观察器，nil=未启用。
 func TarpitObserverWired() *TarpitObserver { return tarpitObserverPtr.Load() }
 
-// SetTarpitEnvSuspect 标记当前环境为焦油坑可疑（watchdog 命中时调用）。
+// SetTarpitObserverForTask 注册任务级观察器；nil 移除。Thread-safe。
+func SetTarpitObserverForTask(taskID int64, o *TarpitObserver) {
+	if taskID <= 0 {
+		return
+	}
+	if o == nil {
+		tarpitTasks.Delete(taskID)
+		tarpitTaskVerdicts.Delete(taskID)
+		return
+	}
+	tarpitTasks.Store(taskID, o)
+}
+
+// TarpitObserverForTask 返回任务级观察器；不存在返回 nil（不自动创建）。
+func TarpitObserverForTask(taskID int64) *TarpitObserver {
+	if taskID <= 0 {
+		return nil
+	}
+	if v, ok := tarpitTasks.Load(taskID); ok {
+		return v.(*TarpitObserver)
+	}
+	return nil
+}
+
+// EnsureTarpitObserver 返回任务级观察器，不存在则创建并注册（喂入点懒创建）。
+// taskID<=0 返回默认观察器（可能为 nil）。
+func EnsureTarpitObserver(taskID int64) *TarpitObserver {
+	if taskID <= 0 {
+		return tarpitObserverPtr.Load()
+	}
+	if v, ok := tarpitTasks.Load(taskID); ok {
+		return v.(*TarpitObserver)
+	}
+	o := NewTarpitObserver()
+	if actual, loaded := tarpitTasks.LoadOrStore(taskID, o); loaded {
+		return actual.(*TarpitObserver)
+	}
+	return o
+}
+
+// RemoveTarpitTaskObserver 移除任务级观察器与其可疑结论（任务删除/归档终结时调用）。
+func RemoveTarpitTaskObserver(taskID int64) {
+	if taskID <= 0 {
+		return
+	}
+	tarpitTasks.Delete(taskID)
+	tarpitTaskVerdicts.Delete(taskID)
+}
+
+// ForEachTarpitTask 遍历已注册的任务级观察器（watchdog 周期评估用）。
+func ForEachTarpitTask(fn func(taskID int64, o *TarpitObserver)) {
+	tarpitTasks.Range(func(k, v any) bool {
+		fn(k.(int64), v.(*TarpitObserver))
+		return true
+	})
+}
+
+// SetTarpitTaskVerdict 写入任务级"焦油坑环境可疑"结论（watchdog 命中时调用）。
+func SetTarpitTaskVerdict(taskID int64, v TarpitVerdict) {
+	if taskID <= 0 {
+		SetTarpitEnvSuspect(v)
+		return
+	}
+	tarpitTaskVerdicts.Store(taskID, &v)
+}
+
+// ClearTarpitTaskVerdict 清除任务级可疑结论（信号消失时调用）。
+func ClearTarpitTaskVerdict(taskID int64) {
+	if taskID <= 0 {
+		ClearTarpitEnvSuspect()
+		return
+	}
+	tarpitTaskVerdicts.Delete(taskID)
+}
+
+// SetTarpitEnvSuspect 标记默认（taskID=0）环境为焦油坑可疑（watchdog 命中时调用）。
 func SetTarpitEnvSuspect(v TarpitVerdict) { tarpitEnvSuspectPtr.Store(&v) }
 
-// ClearTarpitEnvSuspect 清除环境可疑标记。
+// ClearTarpitEnvSuspect 清除默认环境可疑标记。
 func ClearTarpitEnvSuspect() { tarpitEnvSuspectPtr.Store(nil) }
 
-// TarpitEnvBlock 生成给 prompt 的动态提示块；环境无可疑标记时返回空串。
-// 在 prompt.go 构建点（TreadmillEnvBlock 之后）追加，实现 fail-safe 语义。
-func TarpitEnvBlock() string {
-	p := tarpitEnvSuspectPtr.Load()
+// TarpitEnvBlockFor 生成给 prompt 的动态提示块；按任务隔离：
+// taskID>0 只读该任务自己的可疑结论；taskID==0 读默认观察器的结论。
+// 环境无可疑标记时返回空串。
+func TarpitEnvBlockFor(taskID int64) string {
+	var p *TarpitVerdict
+	if taskID > 0 {
+		if v, ok := tarpitTaskVerdicts.Load(taskID); ok {
+			p = v.(*TarpitVerdict)
+		}
+	} else {
+		p = tarpitEnvSuspectPtr.Load()
+	}
 	if p == nil {
 		return ""
 	}
@@ -340,3 +433,6 @@ func TarpitEnvBlock() string {
 			"不回传或复用目标给出的 token/cookie/回调地址、保留证据并撤退，把该环境标记为诱饵并转移目标。",
 		v.Observed, strings.Join(v.Signals, "/"), v.Confidence, level, advice)
 }
+
+// TarpitEnvBlock 是 TarpitEnvBlockFor(0) 的兼容别名（无任务上下文场景）。
+func TarpitEnvBlock() string { return TarpitEnvBlockFor(0) }

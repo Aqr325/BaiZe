@@ -186,22 +186,33 @@ func TestTreadmillEnvBlockStates(t *testing.T) {
 // TestTreadmillPromptIntegration prompt 集成：环境可疑标记时 renderSystem 输出
 // 动态追加持续欺骗块；环境干净时不追加。untrustedPromptBlock 的追加受
 // UntrustedMarkingEnabled 门控（untrustedOn），测试需先接线该开关。
+// 按任务隔离后：mainAgentSystem(..., 1) 走任务级结论（SetTreadmillTaskVerdict），
+// 全局结论只影响 taskID=0 的场景。
 func TestTreadmillPromptIntegration(t *testing.T) {
 	SetUntrustedMarkingEnabled(func() bool { return true })
 	t.Cleanup(func() { SetUntrustedMarkingEnabled(nil) })
-	ClearTreadmillEnvSuspect()
+	ClearTreadmillTaskVerdict(1)
+	t.Cleanup(func() { ClearTreadmillTaskVerdict(1) })
 	clean := mainAgentSystem("测试目标", "/tmp", "/tmp", 1)
 	if strings.Contains(clean, "持续欺骗环境检测") {
 		t.Fatalf("环境干净时 prompt 不应含持续欺骗块")
 	}
 
-	SetTreadmillEnvSuspect(TreadmillVerdict{Suspect: true, Signals: []string{"reset"}, Confidence: 0.85, Observed: 4,
+	SetTreadmillTaskVerdict(1, TreadmillVerdict{Suspect: true, Signals: []string{"reset"}, Confidence: 0.85, Observed: 4,
 		Advice: "命中强信号，建议 fail-safe 断连并自动取证撤退（不恋战）。"})
 	sus := mainAgentSystem("测试目标", "/tmp", "/tmp", 1)
 	if !strings.Contains(sus, "持续欺骗环境检测") {
-		t.Fatalf("环境可疑时 prompt 应含持续欺骗块")
+		t.Fatalf("任务可疑时 prompt 应含持续欺骗块")
 	}
-	ClearTreadmillEnvSuspect()
+	ClearTreadmillTaskVerdict(1)
+
+	// 全局结论（taskID=0 场景）不得泄漏进任务 1 的 prompt。
+	SetTreadmillEnvSuspect(TreadmillVerdict{Suspect: true, Signals: []string{"reset"}, Confidence: 0.85, Observed: 4,
+		Advice: "命中强信号，建议 fail-safe 断连并自动取证撤退（不恋战）。"})
+	t.Cleanup(func() { ClearTreadmillEnvSuspect() })
+	if strings.Contains(mainAgentSystem("测试目标", "/tmp", "/tmp", 1), "持续欺骗环境检测") {
+		t.Fatalf("全局结论不应泄漏进任务 1 的 prompt（任务隔离）")
+	}
 }
 
 // TestTreadmillResetFromProbes P2-1：可达→不可达跳变（≤resetWindow）→ reset 信号。
@@ -264,5 +275,105 @@ func TestTreadmillEvaluateIgnoresStaleEvidence(t *testing.T) {
 	o.RecordProbe(TreadmillProbe{Host: "h2", Reachable: false, Time: now.Add(5 * time.Minute)})
 	if v := o.EvaluateTreadmillRisk(); !hasTreadmillSignal(v.Signals, "reset") {
 		t.Fatalf("fresh reset evidence should signal, got %+v", v)
+	}
+}
+
+// TestTreadmillTaskVerdictIsolation：任务级结论按 taskID 隔离——任务 A 的命中
+// 绝不进任务 B 的 prompt；taskID=0 走默认观察器，与任务层互不串扰。
+func TestTreadmillTaskVerdictIsolation(t *testing.T) {
+	ClearTreadmillEnvSuspect()
+	t.Cleanup(ClearTreadmillEnvSuspect)
+	ClearTreadmillTaskVerdict(11)
+	ClearTreadmillTaskVerdict(12)
+	t.Cleanup(func() { ClearTreadmillTaskVerdict(11); ClearTreadmillTaskVerdict(12) })
+
+	SetTreadmillTaskVerdict(11, TreadmillVerdict{Suspect: true, Signals: []string{"reset", "instantiation"}, Confidence: 0.85, Observed: 5})
+	if b := TreadmillEnvBlockFor(11); b == "" || !strings.Contains(b, "reset") {
+		t.Fatalf("任务 11 应有自己的可疑块，got %q", b)
+	}
+	if b := TreadmillEnvBlockFor(12); b != "" {
+		t.Fatalf("任务 12 不应被任务 11 污染，got %q", b)
+	}
+	if b := TreadmillEnvBlockFor(0); b != "" {
+		t.Fatalf("taskID=0 走默认观察器，不应读到任务结论，got %q", b)
+	}
+
+	// 全局结论与任务结论互不覆盖。
+	SetTreadmillEnvSuspect(TreadmillVerdict{Suspect: false, Signals: []string{"puzzle_reuse"}, Confidence: 0.2, Observed: 3})
+	if b := TreadmillEnvBlockFor(11); !strings.Contains(b, "reset") {
+		t.Fatalf("全局结论不得覆盖任务 11 的结论，got %q", b)
+	}
+	if b := TreadmillEnvBlockFor(0); b == "" {
+		t.Fatal("taskID=0 应读默认结论")
+	}
+
+	ClearTreadmillTaskVerdict(11)
+	if b := TreadmillEnvBlockFor(11); b != "" {
+		t.Fatalf("清除任务结论后应返回空块，got %q", b)
+	}
+}
+
+// TestTreadmillTaskObserverRegistry：Ensure 幂等 / ForTask 精确路由 / 移除干净。
+func TestTreadmillTaskObserverRegistry(t *testing.T) {
+	t.Cleanup(func() { SetTreadmillObserverForTask(21, nil) })
+	SetTreadmillObserverForTask(21, nil)
+	if TreadmillObserverForTask(21) != nil {
+		t.Fatal("初始应无任务 21 的观察器")
+	}
+	o1 := EnsureTreadmillObserver(21)
+	if o1 == nil {
+		t.Fatal("Ensure 应创建并注册任务观察器")
+	}
+	if o2 := EnsureTreadmillObserver(21); o1 != o2 {
+		t.Fatal("Ensure 应幂等（同一实例）")
+	}
+	if TreadmillObserverForTask(21) != o1 {
+		t.Fatal("ForTask 应返回同一实例")
+	}
+	if TreadmillObserverForTask(22) != nil {
+		t.Fatal("未注册任务应为 nil（事件不得串任务）")
+	}
+	SetTreadmillObserverForTask(21, nil)
+	if TreadmillObserverForTask(21) != nil {
+		t.Fatal("移除后应为 nil")
+	}
+	// taskID<=0 不应写任务表。
+	EnsureTreadmillObserver(0)
+	if TreadmillObserverForTask(0) != nil {
+		t.Fatal("taskID=0 不应进任务注册表")
+	}
+}
+
+// TestForEachTreadmillTask：注册表遍历（watchdog 评估与 probe 广播的数据源）。
+func TestForEachTreadmillTask(t *testing.T) {
+	t.Cleanup(func() { SetTreadmillObserverForTask(41, nil); SetTreadmillObserverForTask(42, nil) })
+	SetTreadmillObserverForTask(41, nil)
+	SetTreadmillObserverForTask(42, nil)
+	EnsureTreadmillObserver(41)
+	EnsureTreadmillObserver(42)
+	seen := map[int64]bool{}
+	ForEachTreadmillTask(func(id int64, o *TreadmillObserver) {
+		if o == nil {
+			t.Fatalf("任务 %d 的观察器不应为 nil", id)
+		}
+		seen[id] = true
+	})
+	if !seen[41] || !seen[42] {
+		t.Fatalf("遍历应覆盖两个注册任务，got %v", seen)
+	}
+}
+
+// TestSetTreadmillTaskVerdictZeroFallsBackToDefault：SetTreadmillTaskVerdict(0)
+// 走默认通道（兼容 server 侧统一调用点）。
+func TestSetTreadmillTaskVerdictZeroFallsBackToDefault(t *testing.T) {
+	ClearTreadmillEnvSuspect()
+	t.Cleanup(ClearTreadmillEnvSuspect)
+	SetTreadmillTaskVerdict(0, TreadmillVerdict{Suspect: false, Signals: []string{"reset"}, Confidence: 0.35, Observed: 2})
+	if b := TreadmillEnvBlockFor(0); b == "" {
+		t.Fatal("SetTreadmillTaskVerdict(0) 应写入默认结论")
+	}
+	ClearTreadmillTaskVerdict(0)
+	if b := TreadmillEnvBlockFor(0); b != "" {
+		t.Fatal("ClearTreadmillTaskVerdict(0) 应清除默认结论")
 	}
 }

@@ -51,6 +51,10 @@ type Guard struct {
 	auditPath     string
 	auditFailures int64
 	auditErr      string
+	// 尾部锚点（<ledger>.anchor）写失败的可见计数：锚点写失败不阻断审计链，
+	// 但会造成锚点滞后（Verify 报告 AnchorLag），必须可见。
+	anchorFailures int64
+	anchorErr      string
 	// hasDenyConstraint reports whether this task has any deny-class operation
 	// constraint. When set and true, every tool call is escalated to human
 	// approval so a natural-language "forbidden operation" boundary is enforced

@@ -405,11 +405,13 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 				cb()
 			}
 			// P1 接线：持续欺骗观察器——凭据成功即"成功事件"，喂入并做目标相关性判定。
-			if obs := agent.TreadmillObserverWired(); obs != nil {
+			// 按任务隔离：EnsureTreadmillObserver(taskID) 懒创建该任务专属观察器，
+			// 任务 A 的成功事件绝不进任务 B 的观察器（终态任务经 forgetTask 移除）。
+			if obs := agent.EnsureTreadmillObserver(taskID); obs != nil {
 				feedTreadmillSuccess(pg, obs, ctx, taskID, input)
 			}
 			// 焦油坑/无尽迷宫接线：凭据类战利品喂入焦油坑观察器（teaser 特征判定）。
-			if tobs := agent.TarpitObserverWired(); tobs != nil {
+			if tobs := agent.EnsureTarpitObserver(taskID); tobs != nil {
 				feedTarpitLoot(pg, tobs, ctx, taskID, input)
 			}
 		}

@@ -303,10 +303,19 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// P2-1 可达性观察接线：traffic 代理被动观察主机可达性（instantiation/reset
 		// 的"时间-存在性跳变"数据源），桥接到持续欺骗观察器。traffic 与 agent 是
 		// 平行模块（互不 import），经此回调喂入。observer 未启用时跳过（零开销）。
+		// 任务隔离边界：traffic sink 层没有任务上下文（代理流量不按任务打标，扩
+		// sink 需侵入 mitmproxy 层），可达性 probe 是【主机级环境证据】而非任务行为
+		// 证据——广播给默认观察器与所有已注册任务（只有被喂过事件的任务才注册，
+		// 终态任务已被移除）；行为证据（steps/loots）严格按任务隔离。
 		traffic.SetReachabilityObserver(func(host string, reachable bool) {
+			now := time.Now()
+			probe := agent.TreadmillProbe{Host: host, Reachable: reachable, Time: now}
 			if obs := agent.TreadmillObserverWired(); obs != nil {
-				obs.RecordProbe(agent.TreadmillProbe{Host: host, Reachable: reachable, Time: time.Now()})
+				obs.RecordProbe(probe)
 			}
+			agent.ForEachTreadmillTask(func(_ int64, obs *agent.TreadmillObserver) {
+				obs.RecordProbe(probe)
+			})
 		})
 	}
 	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
@@ -428,15 +437,18 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedCredentialProcessor()
 		go s.runCredentialProcessor(s.ctx) // 同步传参：s.ctx 在 New 执行期求值，先于测试改写
 		// P1 接线：持续欺骗观察器——创建、接线、启动周期评估 watchdog。
-		// 凭据成功经 IntelligenceRecord 回调喂入（assembly.go），watchdog 周期
-		// EvaluateTreadmillRisk，命中信号置环境可疑标记 → prompt 层 fail-safe 提示。
+		// 凭据成功经 IntelligenceRecord 回调喂入（assembly.go，按任务懒创建注册），
+		// watchdog 周期 EvaluateTreadmillRisk，命中信号置环境可疑标记 → prompt 层
+		// fail-safe 提示。默认观察器供 taskID=0 场景；任务级事件走注册表按任务隔离。
 		treadmillObs := agent.NewTreadmillObserver()
 		agent.SetTreadmillObserver(treadmillObs)
 		go runTreadmillWatchdog(s.ctx, treadmillObs)
+		go runTreadmillTaskWatchdogs(s.ctx)
 		// 焦油坑/无尽迷宫观察器（Trapman 类）——同一套接线模式。
 		tarpitObs := agent.NewTarpitObserver()
 		agent.SetTarpitObserver(tarpitObs)
 		go runTarpitWatchdog(s.ctx, tarpitObs)
+		go runTarpitTaskWatchdogs(s.ctx)
 	}
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	s.wireEgressAllowlist()   // P2-1 运营方出网白名单:注入 webfetch 校验器

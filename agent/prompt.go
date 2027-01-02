@@ -157,13 +157,13 @@ func renderSystem(agentKey, def string, vars any) string {
 	}
 	if untrustedOn() {
 		out += "\n\n" + untrustedPromptBlock
-		if tb := TreadmillEnvBlock(); tb != "" {
-			// 运行时持续欺骗环境检测（watchdog 喂入）——动态追加，非 const。
-			// 仅当检测器命中信号时非空，环境干净时保持零开销。
+		// 运行时持续欺骗/焦油坑环境检测（watchdog 喂入）——按任务隔离：
+		// taskID>0 只读该任务自己的观察结论，任务 A 的命中绝不进任务 B 的 prompt；
+		// taskID==0（chat 等无任务上下文）读默认观察器。动态追加，非 const。
+		if tb := TreadmillEnvBlockFor(promptTaskID(vars)); tb != "" {
 			out += "\n\n" + tb
 		}
-		if tp := TarpitEnvBlock(); tp != "" {
-			// 运行时焦油坑/无尽迷宫环境检测（Trapman 类）——动态追加，非 const。
+		if tp := TarpitEnvBlockFor(promptTaskID(vars)); tp != "" {
 			out += "\n\n" + tp
 		}
 	}

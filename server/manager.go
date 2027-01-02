@@ -2246,6 +2246,9 @@ func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, file
 }
 
 func (m *Manager) forgetTask(id string, numericID int64) {
+	// 任务终结：移除任务级欺骗观察器（treadmill/tarpit）与其可疑结论，防注册表
+	// 随任务数无界增长（白泽铁律"观测器有界"）。
+	agent.RemoveTaskObservers(numericID)
 	m.mu.Lock()
 	delete(m.tasks, id)
 	for _, task := range m.tasks {

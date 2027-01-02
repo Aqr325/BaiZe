@@ -377,14 +377,23 @@ func countSignal(signals []string, name string) int {
 // 的持续欺骗环境标记写入全局，prompt 构建时经 TreadmillEnvBlock 动态追加。
 // ============================================================================
 
-// treadmillObserverPtr 是当前任务持续欺骗观察器（server 侧接线，nil 表示未启用）。
+// treadmillObserverPtr 是无任务上下文（chat 等 taskID=0 场景）的默认观察器
+// （server 侧接线，nil 表示未启用）。有任务上下文的事件走任务级注册表
+// （treadmillTasks），按任务隔离——任务 A 踩到持续欺骗不会污染任务 B 的 prompt。
 var treadmillObserverPtr atomic.Pointer[TreadmillObserver]
 
-// treadmillEnvSuspectPtr 是最后一次"持续欺骗环境可疑"的评估结论（nil=不可疑/未评估）。
-// 供 prompt 构建层读取并动态注入 fail-safe 提示。
+// treadmillEnvSuspectPtr 是默认（taskID=0）"持续欺骗环境可疑"的评估结论
+// （nil=不可疑/未评估）。
 var treadmillEnvSuspectPtr atomic.Pointer[TreadmillVerdict]
 
-// SetTreadmillObserver 接线观察器；nil 清除。Thread-safe。
+// treadmillTasks 是任务级观察器注册表：taskID → *TreadmillObserver。
+// 只有没有终态的任务才注册（喂入点懒创建；任务删除/归档时 RemoveTaskObserver）。
+var treadmillTasks sync.Map // map[int64]*TreadmillObserver
+
+// treadmillTaskVerdicts 是任务级"持续欺骗环境可疑"结论：taskID → verdict。
+var treadmillTaskVerdicts sync.Map // map[int64]*TreadmillVerdict
+
+// SetTreadmillObserver 接线默认观察器（仅 taskID=0 场景读取）；nil 清除。Thread-safe。
 func SetTreadmillObserver(o *TreadmillObserver) {
 	if o == nil {
 		treadmillObserverPtr.Store(nil)
@@ -393,26 +402,117 @@ func SetTreadmillObserver(o *TreadmillObserver) {
 	treadmillObserverPtr.Store(o)
 }
 
-// TreadmillObserverWired 返回已接线的观察器，nil=未启用（事件触发点据此跳过）。
+// TreadmillObserverWired 返回已接线的默认观察器，nil=未启用（事件触发点据此跳过）。
 func TreadmillObserverWired() *TreadmillObserver {
 	return treadmillObserverPtr.Load()
 }
 
-// SetTreadmillEnvSuspect 标记当前环境为持续欺骗可疑（watchdog 命中时调用）。
+// SetTreadmillObserverForTask 注册任务级观察器；nil 移除。Thread-safe。
+func SetTreadmillObserverForTask(taskID int64, o *TreadmillObserver) {
+	if taskID <= 0 {
+		return
+	}
+	if o == nil {
+		treadmillTasks.Delete(taskID)
+		treadmillTaskVerdicts.Delete(taskID)
+		return
+	}
+	treadmillTasks.Store(taskID, o)
+}
+
+// TreadmillObserverForTask 返回任务级观察器；不存在返回 nil（不自动创建）。
+func TreadmillObserverForTask(taskID int64) *TreadmillObserver {
+	if taskID <= 0 {
+		return nil
+	}
+	if v, ok := treadmillTasks.Load(taskID); ok {
+		return v.(*TreadmillObserver)
+	}
+	return nil
+}
+
+// EnsureTreadmillObserver 返回任务级观察器，不存在则创建并注册（喂入点懒创建）。
+// taskID<=0 返回默认观察器（可能为 nil）。
+func EnsureTreadmillObserver(taskID int64) *TreadmillObserver {
+	if taskID <= 0 {
+		return treadmillObserverPtr.Load()
+	}
+	if v, ok := treadmillTasks.Load(taskID); ok {
+		return v.(*TreadmillObserver)
+	}
+	o := NewTreadmillObserver()
+	if actual, loaded := treadmillTasks.LoadOrStore(taskID, o); loaded {
+		return actual.(*TreadmillObserver)
+	}
+	return o
+}
+
+// RemoveTreadmillTaskObserver 移除任务级观察器与其可疑结论（任务删除/归档终结时
+// 调用，防注册表随任务数无界增长——白泽铁律"观测器有界"）。
+func RemoveTreadmillTaskObserver(taskID int64) {
+	if taskID <= 0 {
+		return
+	}
+	treadmillTasks.Delete(taskID)
+	treadmillTaskVerdicts.Delete(taskID)
+}
+
+// RemoveTaskObservers 一次性移除任务在全部欺骗观察器（treadmill + tarpit）中的
+// 注册与结论——任务终结的统一清理入口。
+func RemoveTaskObservers(taskID int64) {
+	RemoveTreadmillTaskObserver(taskID)
+	RemoveTarpitTaskObserver(taskID)
+}
+
+// ForEachTreadmillTask 遍历已注册的任务级观察器（watchdog 周期评估、
+// traffic probe 环境证据广播用）。fn 内不得长时间阻塞。
+func ForEachTreadmillTask(fn func(taskID int64, o *TreadmillObserver)) {
+	treadmillTasks.Range(func(k, v any) bool {
+		fn(k.(int64), v.(*TreadmillObserver))
+		return true
+	})
+}
+
+// SetTreadmillTaskVerdict 写入任务级"持续欺骗环境可疑"结论（watchdog 命中时调用）。
+func SetTreadmillTaskVerdict(taskID int64, v TreadmillVerdict) {
+	if taskID <= 0 {
+		SetTreadmillEnvSuspect(v)
+		return
+	}
+	treadmillTaskVerdicts.Store(taskID, &v)
+}
+
+// ClearTreadmillTaskVerdict 清除任务级可疑结论（信号消失时调用）。
+func ClearTreadmillTaskVerdict(taskID int64) {
+	if taskID <= 0 {
+		ClearTreadmillEnvSuspect()
+		return
+	}
+	treadmillTaskVerdicts.Delete(taskID)
+}
+
+// SetTreadmillEnvSuspect 标记默认（taskID=0）环境为持续欺骗可疑（watchdog 命中时调用）。
 func SetTreadmillEnvSuspect(v TreadmillVerdict) {
 	treadmillEnvSuspectPtr.Store(&v)
 }
 
-// ClearTreadmillEnvSuspect 清除环境可疑标记（信号消失/环境恢复时调用）。
+// ClearTreadmillEnvSuspect 清除默认环境可疑标记（信号消失/环境恢复时调用）。
 func ClearTreadmillEnvSuspect() {
 	treadmillEnvSuspectPtr.Store(nil)
 }
 
-// TreadmillEnvBlock 生成给 prompt 的动态提示块；环境无可疑标记时返回空串。
-// 在 prompt.go 构建点（untrustedPromptBlock 之后）追加，实现 fail-safe 语义：
-// 命中强信号 → 明确要求降信任、独立验证、考虑撤退；仅弱信号 → 保持观察。
-func TreadmillEnvBlock() string {
-	p := treadmillEnvSuspectPtr.Load()
+// TreadmillEnvBlockFor 生成给 prompt 的动态提示块；按任务隔离：
+// taskID>0 只读该任务自己的可疑结论（任务 A 的命中绝不进任务 B 的 prompt）；
+// taskID==0（无任务上下文）读默认观察器的结论。无结论时返回空串。
+func TreadmillEnvBlockFor(taskID int64) string {
+	var p *TreadmillVerdict
+	if taskID > 0 {
+		if v, ok := treadmillTaskVerdicts.Load(taskID); ok {
+			p = v.(*TreadmillVerdict)
+		}
+	} else {
+		p = treadmillEnvSuspectPtr.Load()
+	}
 	if p == nil {
 		return ""
 	}
@@ -435,3 +535,6 @@ func TreadmillEnvBlock() string {
 			"若确认持续欺骗，立即停止并撤离（fail-safe 优先，宁可失败不暴露）。",
 		v.Observed, strings.Join(v.Signals, "/"), v.Confidence, level, advice)
 }
+
+// TreadmillEnvBlock 是 TreadmillEnvBlockFor(0) 的兼容别名（无任务上下文场景）。
+func TreadmillEnvBlock() string { return TreadmillEnvBlockFor(0) }

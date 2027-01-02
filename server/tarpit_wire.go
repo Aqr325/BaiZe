@@ -76,8 +76,8 @@ func tarpitTruncateRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// runTarpitWatchdog 周期评估焦油坑风险。命中信号 → SetTarpitEnvSuspect
-// （prompt 层经 TarpitEnvBlock 动态追加 fail-safe 提示）；信号消失 → 清除。
+// runTarpitWatchdog 周期评估默认观察器（taskID=0 场景）。命中信号 → SetTarpitEnvSuspect
+// （prompt 层经 TarpitEnvBlockFor(0) 动态追加 fail-safe 提示）；信号消失 → 清除。
 // 30s 周期、跟随 ctx 退出；观察器自含锁。
 func runTarpitWatchdog(ctx context.Context, obs *agent.TarpitObserver) {
 	ticker := time.NewTicker(30 * time.Second)
@@ -97,6 +97,33 @@ func runTarpitWatchdog(ctx context.Context, obs *agent.TarpitObserver) {
 			} else {
 				agent.ClearTarpitEnvSuspect()
 			}
+		}
+	}
+}
+
+// runTarpitTaskWatchdogs 周期评估所有已注册的任务级观察器（按任务隔离）：
+// 逐任务 EvaluateTarpitRisk，命中信号 → SetTarpitTaskVerdict（只影响该任务自己的
+// prompt），信号消失 → ClearTarpitTaskVerdict。30s 周期、跟随 ctx 退出。
+func runTarpitTaskWatchdogs(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			agent.ForEachTarpitTask(func(taskID int64, obs *agent.TarpitObserver) {
+				v := obs.EvaluateTarpitRisk()
+				if len(v.Signals) > 0 {
+					agent.SetTarpitTaskVerdict(taskID, v)
+					if v.Suspect {
+						log.Printf("[tarpit] 任务 %d 焦油坑/无尽迷宫环境可疑: signals=%v confidence=%.2f observed=%d advice=%s",
+							taskID, v.Signals, v.Confidence, v.Observed, v.Advice)
+					}
+				} else {
+					agent.ClearTarpitTaskVerdict(taskID)
+				}
+			})
 		}
 	}
 }

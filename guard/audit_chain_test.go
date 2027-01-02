@@ -286,3 +286,233 @@ func TestVerifyAuditLedgerMissingFile(t *testing.T) {
 		t.Fatalf("missing ledger report = %+v err=%v", rep, err)
 	}
 }
+
+// ---- 尾部锚点（<ledger>.anchor）----
+
+// TestAuditAnchorAdvancesWithLedger：每条落盘成功后锚点同步推进——seq 与链头一致。
+func TestAuditAnchorAdvancesWithLedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-ok.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	defer g.CloseAuditLedger()
+	g.record("Bash", "allow", "", "id")
+	g.record("Bash", "allow", "", "uname")
+	g.record("Bash", "block", "action tier A4", "rm -rf /")
+
+	rep, err := VerifyAuditLedger(path)
+	if err != nil || !rep.Valid {
+		t.Fatalf("verify = %+v err=%v", rep, err)
+	}
+	if !rep.AnchorPresent || rep.AnchorSeq != 3 || rep.AnchorHash != rep.Head {
+		t.Fatalf("anchor should track ledger tail: %+v", rep)
+	}
+	if rep.Truncated || rep.AnchorLag != 0 {
+		t.Fatalf("healthy ledger must not be truncated/lagging: %+v", rep)
+	}
+}
+
+// TestAuditAnchorDetectsTailTruncation：删掉尾部条目 → 链自身仍自洽，但锚点
+// 记录的 seq 证明账本少了条目 → fail-closed（这就是链哈希单独做不到的检测）。
+func TestAuditAnchorDetectsTailTruncation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-trunc.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	g.record("Bash", "allow", "", "id")
+	g.record("Bash", "allow", "", "uname")
+	g.record("Bash", "allow", "", "whoami")
+	g.CloseAuditLedger()
+
+	lines := readAuditLines(t, path)
+	if len(lines) != 3 {
+		t.Fatalf("want 3 lines, got %d", len(lines))
+	}
+	writeAuditLines(t, path, lines[:len(lines)-1]) // 截掉尾部一条
+
+	rep, err := VerifyAuditLedger(path)
+	if err != nil {
+		t.Fatalf("verify err: %v", err)
+	}
+	if rep.Valid || !rep.Truncated {
+		t.Fatalf("truncated ledger must fail verification: %+v", rep)
+	}
+	if rep.AnchorSeq != 3 || rep.Entries != 2 {
+		t.Fatalf("anchor=%d entries=%d — truncation not pinpointed: %+v", rep.AnchorSeq, rep.Entries, rep)
+	}
+	if !strings.Contains(rep.Message, "truncated") {
+		t.Fatalf("message should mention truncation: %q", rep.Message)
+	}
+	// 截断的账本拒绝重挂（fail-closed on open）。
+	g2 := New()
+	if err := g2.SetAuditLedger(path); err == nil {
+		t.Fatal("reattaching a truncated ledger must be refused")
+	}
+}
+
+// TestAuditAnchorDetectsTailRewrite：尾条内容被改且攻击者重算链哈希（链自洽）
+// → 锚点哈希对不上 → fail-closed。链哈希单独查不出这种"尾条重写+链重算"。
+func TestAuditAnchorDetectsTailRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-rewrite.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	g.record("Bash", "allow", "", "id")
+	g.record("Bash", "block", "denied", "rm -rf /")
+	g.CloseAuditLedger()
+
+	// 重写最后一条：改 command 并重算链哈希，使链自洽、只有锚点能识破。
+	lines := readAuditLines(t, path)
+	var e AuditEntry
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &e); err != nil {
+		t.Fatalf("unmarshal tail: %v", err)
+	}
+	var prevE AuditEntry
+	if err := json.Unmarshal([]byte(lines[len(lines)-2]), &prevE); err != nil {
+		t.Fatalf("unmarshal prev: %v", err)
+	}
+	e.Command = "harmless-command"
+	e.Hash = auditEntryHash(prevE.Hash, e)
+	lines[len(lines)-1] = marshalAuditEntry(t, e)
+	writeAuditLines(t, path, lines)
+
+	rep, err := VerifyAuditLedger(path)
+	if err != nil {
+		t.Fatalf("verify err: %v", err)
+	}
+	if rep.Valid {
+		t.Fatalf("rewritten tail with recomputed chain must fail via anchor: %+v", rep)
+	}
+	if !strings.Contains(rep.Message, "anchor") {
+		t.Fatalf("message should mention anchor mismatch: %q", rep.Message)
+	}
+}
+
+// marshalAuditEntry 是测试辅助：以账本相同的 JSON 结构序列化条目。
+func marshalAuditEntry(t *testing.T, e AuditEntry) string {
+	t.Helper()
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatalf("marshal entry: %v", err)
+	}
+	return string(b)
+}
+
+// TestAuditAnchorMissingDegrades：锚点缺失 → 无法判定截断，诚实降级为
+// 无锚点校验（Valid=true 但 AnchorPresent=false，可复核）。
+func TestAuditAnchorMissingDegrades(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-missing.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	g.record("Bash", "allow", "", "id")
+	g.CloseAuditLedger()
+	if err := os.Remove(auditAnchorPath(path)); err != nil {
+		t.Fatalf("remove anchor: %v", err)
+	}
+	rep, err := VerifyAuditLedger(path)
+	if err != nil || !rep.Valid {
+		t.Fatalf("missing anchor must degrade, not fail: %+v err=%v", rep, err)
+	}
+	if rep.AnchorPresent {
+		t.Fatalf("anchor should be reported absent: %+v", rep)
+	}
+}
+
+// TestAuditAnchorUnreadableFailsClosed：锚点存在但损坏/不可读 → 比缺失更可疑，
+// fail-closed（锚点是完整性判定依据，读不出来可能被替换）。
+func TestAuditAnchorUnreadableFailsClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-bad.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	g.record("Bash", "allow", "", "id")
+	g.CloseAuditLedger()
+	if err := os.WriteFile(auditAnchorPath(path), []byte("{not json"), 0o600); err != nil {
+		t.Fatalf("write bad anchor: %v", err)
+	}
+	rep, err := VerifyAuditLedger(path)
+	if err != nil {
+		t.Fatalf("verify err: %v", err)
+	}
+	if rep.Valid {
+		t.Fatalf("unreadable anchor must fail closed: %+v", rep)
+	}
+}
+
+// TestAuditAnchorLagReportedAndHealed：锚点写失败造成的滞后不判失败（账本领先
+// 锚点是合法状态）；重挂后锚点自愈到当前链尾。
+func TestAuditAnchorLagReportedAndHealed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-lag.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	g.record("Bash", "allow", "", "id")
+	g.record("Bash", "allow", "", "uname")
+	g.record("Bash", "allow", "", "whoami")
+	g.CloseAuditLedger()
+
+	// 模拟锚点滞后：回拨到 seq=1（创世哈希占位）。
+	if err := writeAuditAnchor(path, auditAnchor{Seq: 1, Hash: auditGenesisHash, UpdatedAt: 1}); err != nil {
+		t.Fatalf("write stale anchor: %v", err)
+	}
+	rep, err := VerifyAuditLedger(path)
+	if err != nil || !rep.Valid {
+		t.Fatalf("anchor lag must not fail verification: %+v err=%v", rep, err)
+	}
+	if rep.AnchorLag != 2 || rep.AnchorSeq != 1 {
+		t.Fatalf("lag should be reported: %+v", rep)
+	}
+
+	// 重挂自愈：锚点补写到当前链尾，lag 归零。
+	g2 := New()
+	if err := g2.SetAuditLedger(path); err != nil {
+		t.Fatalf("reattach: %v", err)
+	}
+	defer g2.CloseAuditLedger()
+	rep2, err := VerifyAuditLedger(path)
+	if err != nil || !rep2.Valid {
+		t.Fatalf("verify after heal = %+v err=%v", rep2, err)
+	}
+	if rep2.AnchorLag != 0 || rep2.AnchorSeq != 3 || rep2.AnchorHash != rep2.Head {
+		t.Fatalf("anchor should be healed to the ledger tail: %+v", rep2)
+	}
+}
+
+// TestAuditLedgerWriteFailureKeepsAnchorConsistent：落盘失败回滚后锚点不推进
+// （"锚点 seq ≤ 账本条目数"不变式）——校验不会误报截断。
+func TestAuditLedgerWriteFailureKeepsAnchorConsistent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-anchor-fail.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatalf("SetAuditLedger: %v", err)
+	}
+	defer g.CloseAuditLedger()
+	g.record("Bash", "allow", "", "id")
+
+	// 强行关掉底层句柄，模拟磁盘满——下一条落盘失败并被回滚（既有测试同款手法）。
+	_ = g.auditFile.Close()
+	g.record("Bash", "allow", "", "will fail to persist")
+	if st := g.AuditChain(); st.Failures == 0 {
+		t.Fatalf("write failure not visible: %+v", st)
+	}
+
+	// 内存链在 2；账本停在最后成功条目 seq=1；锚点也停在 1（失败条目未落盘，
+	// 锚点不推进）→ 校验通过、无 lag、不误报截断。
+	rep, err := VerifyAuditLedger(path)
+	if err != nil || !rep.Valid {
+		t.Fatalf("ledger after rollback should verify: %+v err=%v", rep, err)
+	}
+	if !rep.AnchorPresent || rep.AnchorSeq != 1 || rep.AnchorLag != 0 {
+		t.Fatalf("anchor must stay consistent with the last synced entry: %+v", rep)
+	}
+	if es := g.Audit(); len(es) != 2 || es[1].Seq != 2 {
+		t.Fatalf("in-memory chain must continue: %+v", es)
+	}
+}

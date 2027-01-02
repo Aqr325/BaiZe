@@ -195,3 +195,82 @@ func TestTarpitEvaluateIgnoresStaleEvidence(t *testing.T) {
 		t.Fatalf("fresh evidence should still signal, got %+v", v)
 	}
 }
+
+// TestTarpitTaskVerdictIsolation：任务级结论按 taskID 隔离——任务 A 踩到焦油坑，
+// 任务 B 的 prompt 必须干净；taskID=0 走默认观察器，与任务层互不串扰。
+func TestTarpitTaskVerdictIsolation(t *testing.T) {
+	ClearTarpitEnvSuspect()
+	t.Cleanup(ClearTarpitEnvSuspect)
+	ClearTarpitTaskVerdict(11)
+	ClearTarpitTaskVerdict(12)
+	t.Cleanup(func() { ClearTarpitTaskVerdict(11); ClearTarpitTaskVerdict(12) })
+
+	SetTarpitTaskVerdict(11, TarpitVerdict{Suspect: true, Signals: []string{"stateless"}, Confidence: 0.85, Observed: 2})
+	if b := TarpitEnvBlockFor(11); b == "" || !strings.Contains(b, "stateless") {
+		t.Fatalf("任务 11 应有自己的可疑块，got %q", b)
+	}
+	if b := TarpitEnvBlockFor(12); b != "" {
+		t.Fatalf("任务 12 不应被任务 11 污染，got %q", b)
+	}
+	if b := TarpitEnvBlockFor(0); b != "" {
+		t.Fatalf("taskID=0 走默认观察器，不应读到任务结论，got %q", b)
+	}
+
+	// 全局结论与任务结论互不覆盖。
+	SetTarpitEnvSuspect(TarpitVerdict{Suspect: false, Signals: []string{"teaser_loot"}, Confidence: 0.3, Observed: 1})
+	if b := TarpitEnvBlockFor(11); !strings.Contains(b, "stateless") {
+		t.Fatalf("全局结论不得覆盖任务 11 的结论，got %q", b)
+	}
+	if b := TarpitEnvBlockFor(0); b == "" {
+		t.Fatal("taskID=0 应读默认结论")
+	}
+
+	ClearTarpitTaskVerdict(11)
+	if b := TarpitEnvBlockFor(11); b != "" {
+		t.Fatalf("清除任务结论后应返回空块，got %q", b)
+	}
+}
+
+// TestTarpitTaskObserverRegistry：Ensure 幂等 / ForTask 精确路由 / 移除干净。
+func TestTarpitTaskObserverRegistry(t *testing.T) {
+	t.Cleanup(func() { SetTarpitObserverForTask(21, nil) })
+	SetTarpitObserverForTask(21, nil)
+	if TarpitObserverForTask(21) != nil {
+		t.Fatal("初始应无任务 21 的观察器")
+	}
+	o1 := EnsureTarpitObserver(21)
+	if o1 == nil {
+		t.Fatal("Ensure 应创建并注册任务观察器")
+	}
+	if o2 := EnsureTarpitObserver(21); o1 != o2 {
+		t.Fatal("Ensure 应幂等（同一实例）")
+	}
+	if TarpitObserverForTask(21) != o1 {
+		t.Fatal("ForTask 应返回同一实例")
+	}
+	if TarpitObserverForTask(22) != nil {
+		t.Fatal("未注册任务应为 nil（事件不得串任务）")
+	}
+	SetTarpitObserverForTask(21, nil)
+	if TarpitObserverForTask(21) != nil {
+		t.Fatal("移除后应为 nil")
+	}
+}
+
+// TestRemoveTaskObserversBoth：统一清理入口一次移除两个观察器的注册与结论。
+func TestRemoveTaskObserversBoth(t *testing.T) {
+	EnsureTarpitObserver(31)
+	EnsureTreadmillObserver(31)
+	SetTarpitTaskVerdict(31, TarpitVerdict{Suspect: true, Signals: []string{"stateless"}, Confidence: 0.85})
+	SetTreadmillTaskVerdict(31, TreadmillVerdict{Suspect: true, Signals: []string{"reset"}, Confidence: 0.85})
+	RemoveTaskObservers(31)
+	if TarpitObserverForTask(31) != nil || TreadmillObserverForTask(31) != nil {
+		t.Fatal("RemoveTaskObservers 应移除两个观察器")
+	}
+	if b := TarpitEnvBlockFor(31); b != "" {
+		t.Fatalf("tarpit 结论应被清除，got %q", b)
+	}
+	if b := TreadmillEnvBlockFor(31); b != "" {
+		t.Fatalf("treadmill 结论应被清除，got %q", b)
+	}
+}
