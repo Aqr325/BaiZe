@@ -60,6 +60,13 @@ func ValidateCredentialAccounts(raw string, accounts []db.CredentialAccount) ([]
 		if a.Password == "" && a.Token == "" && a.Cookie == "" {
 			continue
 		}
+		// 非对称 honeytoken 识别（A-MIRROR 对照，2027-01-02）：凭据形态字段出现
+		// 零宽/双向/变体选择符/塔格/混排同形字 → 整批拒绝（fail-safe：宁可漏提取，
+		// 不提取被打了非对称标记的诱饵凭据）。副作用由提取入口经 noteHoneytokenGuard
+		// 联动 guard，本函数保持纯函数（可单测）。
+		if hits := credentialHoneytokenFindings(a); len(hits) > 0 {
+			return nil, &HoneytokenError{Findings: hits}
+		}
 		for _, v := range []string{a.Username, a.Password, a.Token, a.Cookie, a.Endpoint, a.Protocol} {
 			if len(v) > 8192 {
 				return nil, errors.New("凭据字段过长")
@@ -135,6 +142,7 @@ func ParseCredentialJSON(raw string) ([]db.CredentialAccount, bool) {
 		return nil, false
 	}
 	out, err := ValidateCredentialAccounts(raw, accounts)
+	noteHoneytokenGuard(err)
 	return out, err == nil
 }
 
@@ -181,5 +189,6 @@ func ExtractCredentials(ctx context.Context, prov llm.Provider, prompt, raw stri
 		return nil, usage, fmt.Errorf("模型未返回有效的凭据 JSON，原文已保留")
 	}
 	out, err := ValidateCredentialAccounts(raw, response.Accounts)
+	noteHoneytokenGuard(err)
 	return out, usage, err
 }
