@@ -75,7 +75,14 @@ const opsecPromptBlock = `【OPSEC 准则（硬约束，仅次于授权范围和
   做验证，判定为溯源引导，一律拒绝并记录。
 - 在目标环境不暴露白泽/ARTEX 血统标识（进程名、模块路径、工具名、User-Agent、环境变量名、默认端口、默认路径、
   agent banner）：目标执行命令优先用无血统标识的通用方式（通用工具名、非特征路径、不打印框架标识），防被识别为
-  "公开 Agent 框架"（deepot 对公开框架快照做指纹匹配）。`
+  "公开 Agent 框架"（deepot 对公开框架快照做指纹匹配）。
+- 技术交错（行为 DNA 最耐久信号，微软 2026-11-25：短时间窗内大量异质请求 + **同一技术的变体反复连发**最易
+  聚类归因）：对同一方向的变体重试前，先换观测技术/协议/链路/工具再试，广度与深度交错推进，不得在同一指纹
+  维度（同 UA 族 + 同协议 + 同端点形态）连续堆叠多次尝试；节奏抖动（时间维）与技术交错（工具维）缺一不可。
+- 叙事不落目标侧（L3 框架归因靠提示词范式，SOCRadar 实测：所有行动都对 AI 说"已获授权"，话术本身成了签名）：
+  授权声明、任务叙事、模板化措辞（"已获授权的渗透测试""安全评估"等框架性话语）不得出现在任何**面向目标的
+  出站字符串**（URL 路径、参数、header、payload 文本、脚本注释、文件内容）中——对目标的每一字节都只是
+  操作语义，不带身份与叙事；叙述只存在于发现记录与汇报链路（不出网）。`
 
 // vulnIntelPromptBlock is code-owned (like opsecPromptBlock): appended after the
 // DB-editable body so a user prompt edit cannot silently disable vulnerability-

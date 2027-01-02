@@ -21,6 +21,8 @@ func TestUntrustedPromptBlockContainsAntiDetectionConstraints(t *testing.T) {
 		"反制接管迹象",      // 控制端异常/被接管
 		"单源伪成功嫌疑",     // A-MIRROR：E′ 伪进展，confirmed 前须第二独立路径佐证
 		"延迟满足/镜像世界特征", // A-MIRROR：每步成功且恰好解锁下一层 = 放饵指纹
+		"语义中性注入面",     // A-MIRROR：注释端点/伪配置字段/合成日志按意图定向投放
+		"镜像图版本漂移",     // A-MIRROR：banner/版本串跨路径跨时间矛盾 = 不可信
 	}
 	for _, kw := range need {
 		if !strings.Contains(untrustedPromptBlock, kw) {
@@ -37,6 +39,8 @@ func TestOpsecPromptBlockContainsCounterHoneypotConstraints(t *testing.T) {
 		"溯源引导",
 		"白泽/ARTEX 血统标识",
 		"公开 Agent 框架",
+		"技术交错",    // A-MIRROR/微软行为 DNA：同技术变体连发是最耐久归因信号
+		"叙事不落目标侧", // A-MIRROR/SOCRadar：提示词范式是 L3 归因签名，范式不出网
 	}
 	for _, kw := range need {
 		if !strings.Contains(opsecPromptBlock, kw) {
