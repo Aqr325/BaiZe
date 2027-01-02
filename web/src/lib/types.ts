@@ -1031,6 +1031,45 @@ export interface Audit {
   attributions?: Record<string, number>;
 }
 
+// D-21 审计链整本重算报告（GET /api/audit/verify）。
+export interface AuditVerifyReport {
+  path: string;
+  entries: number;
+  valid: boolean;
+  head?: string;
+  broken_seq?: number;
+  broken_line?: number;
+  message?: string;
+  anchor_present: boolean;
+  anchor_seq?: number;
+  anchor_hash?: string;
+  truncated?: boolean;
+  anchor_lag?: number;
+}
+
+// 审计链运行时状态（进程内链头 + 落盘失败计数）。
+export interface AuditChainStatus {
+  enabled: boolean;
+  path?: string;
+  seq: number;
+  head?: string;
+  failures?: number;
+  error?: string;
+  anchor_failures?: number;
+  anchor_error?: string;
+}
+
+// 独立带外熔断开关状态（GET /api/killswitch）。
+export interface KillSwitchStatus {
+  tripped: boolean;
+  reason?: string;
+  source?: string; // "file"（带外文件）| "api"（管理端点）
+  since?: number;
+  path?: string;
+  configured?: boolean;
+  file_error?: string;
+}
+
 // ---- Traffic ----
 export interface TrafficExchange {
   id: string;

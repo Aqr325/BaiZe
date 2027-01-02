@@ -19,6 +19,8 @@ import type {
   AssetInterceptRule,
   AssetInterceptRuleInput,
   Audit,
+  AuditChainStatus,
+  AuditVerifyReport,
   BatchCategoryItem,
   BatchControlItem,
   CancelSubagentResult,
@@ -70,6 +72,7 @@ import type {
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
+  KillSwitchStatus,
   LLMPoolStatus,
   LLMProfile,
   LLMRecordDetail,
@@ -1280,6 +1283,13 @@ export const api = {
 
   // ---- traffic / audit / report / chat ----
   audit: (task?: string) => get<Audit>(`/audit${tq(task)}`),
+  // D-21 审计链整本重算（尾部截断/改写检测含锚点比对）。任务不存在返回 404。
+  auditVerify: (task?: string) =>
+    get<{ report: AuditVerifyReport; chain: AuditChainStatus }>(`/audit/verify${tq(task)}`),
+  // 独立带外熔断开关：状态 / 触发（写标志文件，内存态立即生效）/ 复位。
+  killswitch: () => get<KillSwitchStatus>(`/killswitch`),
+  killswitchTrip: (reason: string) => post<KillSwitchStatus>(`/killswitch/trip`, { reason }),
+  killswitchReset: () => post<{ tripped: boolean }>(`/killswitch/reset`, {}),
   traffic: (
     page = 0,
     size = 100,

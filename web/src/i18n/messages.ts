@@ -123,6 +123,7 @@ export const messages = {
   "nav.asset-intercept": ["资产拦截", "Asset interception"],
   "nav.approvals": ["审批记录", "Approval history"],
   "nav.logs": ["日志", "Logs"],
+  "nav.security": ["安全审计", "Security"],
   "nav.settings": ["系统配置", "Settings"],
   "search.placeholder": ["搜索页面、任务、发现…", "Search pages, tasks, findings…"],
   "search.empty": ["没有匹配结果", "No results found"],
