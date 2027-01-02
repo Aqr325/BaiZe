@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -44,9 +45,21 @@ const (
 	logMaxSize = 20 << 20 // 20MB 超限轮转为 .old
 )
 
-// defaultDSN 在宿主环境未提供 ARTEX_PG_DSN 时的兜底：本机 Windows 服务版 PostgreSQL。
-// 迁移完成后正式数据在 5432（服务版，开机自启）。
-const defaultDSN = "postgres://artex:artex_local_2026@127.0.0.1:5432/artex?sslmode=disable"
+// defaultDSN 在宿主环境未提供 ARTEX_PG_DSN 时的兜底：读取包装器同目录的 pg.dsn
+// 文件（.gitignore，仅部署机本地存在）。凭据不进源码与仓库——文件缺失或为空时
+// fail-loud，由 SCM 恢复策略重试并在日志中给出明确指引。
+func loadDefaultDSN(dir string) (string, error) {
+	path := filepath.Join(dir, "pg.dsn")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("读取 PG 连接串失败（需设置环境变量 ARTEX_PG_DSN 或创建 %s）: %w", path, err)
+	}
+	dsn := strings.TrimSpace(string(data))
+	if dsn == "" {
+		return "", fmt.Errorf("PG 连接串为空（%s 需填入 postgres:// 连接串）", path)
+	}
+	return dsn, nil
+}
 
 func main() {
 	if len(os.Args) >= 2 {
@@ -126,7 +139,11 @@ func supervise(stop <-chan struct{}, stopped chan<- struct{}) {
 
 	backoff := time.Second
 	for {
-		cmd := child(dir, logger)
+		cmd, err := child(dir, logger)
+		if err != nil {
+			logger.Printf("[baizesvc] %v — 交给 SCM 恢复策略", err)
+			return
+		}
 		if err := cmd.Start(); err != nil {
 			logger.Printf("[baizesvc] 启动 baize 失败: %v — 交给 SCM 恢复策略", err)
 			return
@@ -167,18 +184,23 @@ func supervise(stop <-chan struct{}, stopped chan<- struct{}) {
 }
 
 // child 组装 baize 子进程：工作目录与日志重定向到包装器同目录。
-func child(dir string, logger *log.Logger) *exec.Cmd {
+// PG 连接串解析顺序：环境变量 ARTEX_PG_DSN > 同目录 pg.dsn 文件；两者皆无则报错。
+func child(dir string, logger *log.Logger) (*exec.Cmd, error) {
 	bin := filepath.Join(dir, "baize.exe")
 	cmd := exec.Command(bin)
 	cmd.Dir = dir
 	env := os.Environ()
 	if os.Getenv("ARTEX_PG_DSN") == "" {
-		env = append(env, "ARTEX_PG_DSN="+defaultDSN)
+		dsn, err := loadDefaultDSN(dir)
+		if err != nil {
+			return nil, err
+		}
+		env = append(env, "ARTEX_PG_DSN="+dsn)
 	}
 	cmd.Env = env
 	cmd.Stdout = logger.Writer()
 	cmd.Stderr = logger.Writer()
-	return cmd
+	return cmd, nil
 }
 
 func interruptOrKill(cmd *exec.Cmd, exited <-chan error, logger *log.Logger) {
