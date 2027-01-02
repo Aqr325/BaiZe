@@ -147,3 +147,41 @@ func TestSecretEmptyValue(t *testing.T) {
 		t.Errorf("empty open: got=%q err=%v", got, err)
 	}
 }
+
+// TestEncryptionStatus：加密开关状态的三种形态——未启用（enabled=false，
+// 无 key_format 字段）、口令派生、base64 32 字节；且状态函数绝不回显密钥材料。
+func TestEncryptionStatus(t *testing.T) {
+	os.Unsetenv(masterKeyEnv)
+	t.Cleanup(func() { os.Unsetenv(masterKeyEnv) })
+
+	st := EncryptionStatus()
+	if st["enabled"] != false {
+		t.Errorf("unset env must report disabled: %v", st)
+	}
+	if _, has := st["key_format"]; has {
+		t.Errorf("disabled state must not carry key_format: %v", st)
+	}
+
+	setMasterKey(t, "some-passphrase")
+	st = EncryptionStatus()
+	if st["enabled"] != true || st["key_format"] != "passphrase-derived" {
+		t.Errorf("passphrase key: got %v", st)
+	}
+
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i)
+	}
+	setMasterKey(t, base64.StdEncoding.EncodeToString(raw))
+	st = EncryptionStatus()
+	if st["enabled"] != true || st["key_format"] != "base64-32bytes" {
+		t.Errorf("base64 32-byte key: got %v", st)
+	}
+
+	// 状态里不得出现密钥值（哪怕截断）。
+	for k, v := range st {
+		if s, ok := v.(string); ok && strings.Contains(s, string(raw[:4])) {
+			t.Errorf("status leaks key material in field %q: %v", k, st)
+		}
+	}
+}

@@ -1461,6 +1461,8 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{}
 	out["engine_mode"] = "idle"              // spec enum; overridden below when a task is active
 	out["llm_configured"] = s.engine.Ready() // is an LLM provider installed at all
+	// 落库加密开关状态（ARTEX_MASTER_KEY）——把"机制在但没开"从静默变成可见。
+	out["secret_encryption"] = db.EncryptionStatus()
 	if tr := s.m.Traffic(); tr != nil {
 		c, _ := tr.Count()
 		out["traffic"] = c

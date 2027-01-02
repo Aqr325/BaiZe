@@ -36,6 +36,22 @@ const (
 
 var errNoMasterKey = errors.New("值已加密，但环境变量 " + masterKeyEnv + " 未设置或为空，无法解密")
 
+// EncryptionStatus 描述落库加密的当前状态（GET /api/stats 的 secret_encryption
+// 字段）。加密机制默认静默——不设置主密钥时所有读写照旧走明文兼容模式，部署方
+// 很容易长期不知道自己处于明文落库状态；把这个事实暴露出来，"机制在但没开"
+// 从静默变成可见。只读环境变量，不返回任何密钥材料。
+func EncryptionStatus() map[string]any {
+	v := strings.TrimSpace(os.Getenv(masterKeyEnv))
+	if v == "" {
+		return map[string]any{"enabled": false}
+	}
+	format := "passphrase-derived"
+	if raw, err := base64.StdEncoding.DecodeString(v); err == nil && len(raw) == 32 {
+		format = "base64-32bytes"
+	}
+	return map[string]any{"enabled": true, "key_format": format}
+}
+
 // masterKey resolves the encryption key on each call. Reading the environment
 // is cheap and keeps configuration dynamic (and tests simple); these helpers are
 // only invoked on config load/save, never on a hot path.
