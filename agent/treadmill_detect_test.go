@@ -246,3 +246,23 @@ func TestTreadmillProbeNoResetOnReachable(t *testing.T) {
 		t.Fatalf("不可达→可达（≤15s）应命中 instantiation，got %v", v.Signals)
 	}
 }
+
+// TestTreadmillEvaluateIgnoresStaleEvidence：超出观察窗口的旧证据必须淡出（同 tarpit）。
+func TestTreadmillEvaluateIgnoresStaleEvidence(t *testing.T) {
+	o := NewTreadmillObserver()
+	stale := time.Now().Add(-2 * treadmillObserveWindow)
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: true, Time: stale})
+	o.RecordProbe(TreadmillProbe{Host: "h1", Reachable: false, Time: stale.Add(5 * time.Minute)})
+	for i := 0; i < 4; i++ {
+		o.RecordSuccess(TreadmillStep{Host: "h1", Step: "credential", Time: stale})
+	}
+	if v := o.EvaluateTreadmillRisk(); v.Suspect || len(v.Signals) != 0 {
+		t.Fatalf("stale evidence must not signal, got %+v", v)
+	}
+	now := time.Now()
+	o.RecordProbe(TreadmillProbe{Host: "h2", Reachable: true, Time: now})
+	o.RecordProbe(TreadmillProbe{Host: "h2", Reachable: false, Time: now.Add(5 * time.Minute)})
+	if v := o.EvaluateTreadmillRisk(); !hasTreadmillSignal(v.Signals, "reset") {
+		t.Fatalf("fresh reset evidence should signal, got %+v", v)
+	}
+}

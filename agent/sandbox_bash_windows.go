@@ -14,6 +14,8 @@ package agent
 //   - 超时/失败：TerminateJobObject 杀整树（比 taskkill 更可靠）。
 
 import (
+	"errors"
+	"fmt"
 	"os/exec"
 	"syscall"
 	"unsafe"
@@ -104,6 +106,12 @@ func resumeMainThread(pid uint32) error {
 	var te windows.ThreadEntry32
 	te.Size = uint32(unsafe.Sizeof(te))
 	if err := windows.Thread32First(snap, &te); err != nil {
+		if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+			// 快照里一个线程都没有：进程通常已在枚举前退出/被杀。ERROR_NO_MORE_FILES
+			// 是 Toolhelp 枚举「没有更多项」的正常终止码，不能当系统错误原样抛出
+			// （否则调用方只会看到 "There are no more files."，掩盖真实原因）。
+			return fmt.Errorf("enum threads for pid %d: none found (process already exited?)", pid)
+		}
 		return err
 	}
 	for {
@@ -117,6 +125,11 @@ func resumeMainThread(pid uint32) error {
 			return e
 		}
 		if err := windows.Thread32Next(snap, &te); err != nil {
+			if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+				// 枚举结束仍未找到目标进程的主线程（进程已退出/被杀，或线程已结束）。
+				// 同上：ERROR_NO_MORE_FILES 是正常终止信号，不是失败原因。
+				return fmt.Errorf("main thread for pid %d not found (process already exited?)", pid)
+			}
 			return err
 		}
 	}

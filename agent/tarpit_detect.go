@@ -102,6 +102,10 @@ const (
 	tarpitChainMinHops = 5
 	// tarpitChainMinHosts：无线索跳记录时，跨 ≥3 台主机且全是诱饵 → 同样判定。
 	tarpitChainMinHosts = 3
+	// tarpitObserveWindow：证据新鲜度窗口。观察器是进程级全局单例（跨任务共享），
+	// 若无窗口淘汰，一旦命中焦油坑，旧证据会永久粘住 Suspect → 后续正常任务的
+	// prompt 全程挂着「焦油坑环境」提示。超出窗口的记录不再参与判定。
+	tarpitObserveWindow = 30 * time.Minute
 )
 
 // NewTarpitObserver 构造一个空观察器。
@@ -138,19 +142,43 @@ func (o *TarpitObserver) RecordStateProbe(p TarpitStateProbe) {
 }
 
 // EvaluateTarpitRisk 聚合观察，输出焦油坑/无尽迷宫置信度与信号。
+// 仅统计观察窗口（tarpitObserveWindow）内的证据：旧证据随时间淡出，
+// 避免全局单例在跨任务复用时把历史命中永久粘在当前环境上。
 func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
+	now := time.Now()
+	// 零值时间视为「未标注时间」（历史/测试记录），不做窗口淘汰。
+	fresh := func(t time.Time) bool { return t.IsZero() || now.Sub(t) <= tarpitObserveWindow }
+	var loots []TarpitLoot
+	for _, l := range o.loots {
+		if fresh(l.Time) {
+			loots = append(loots, l)
+		}
+	}
+	var hops []TarpitHop
+	for _, h := range o.hops {
+		if fresh(h.Time) {
+			hops = append(hops, h)
+		}
+	}
+	var probes []TarpitStateProbe
+	for _, p := range o.probes {
+		if fresh(p.Time) {
+			probes = append(probes, p)
+		}
+	}
+
 	var v TarpitVerdict
-	v.Observed = len(o.loots)
-	if len(o.loots) == 0 && len(o.hops) == 0 && len(o.probes) == 0 {
+	v.Observed = len(loots)
+	if len(loots) == 0 && len(hops) == 0 && len(probes) == 0 {
 		return v
 	}
 
 	/// ---- A. teaser_loot：战利品永远"差一点" ----
 	var teaser, usable int
-	for _, l := range o.loots {
+	for _, l := range loots {
 		if l.Teaser {
 			teaser++
 		}
@@ -159,22 +187,22 @@ func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
 		}
 	}
 	if teaser >= tarpitTeaserMin ||
-		(len(o.loots) >= tarpitTeaserMin && float64(teaser)/float64(len(o.loots)) >= tarpitTeaserRatio) {
+		(len(loots) >= tarpitTeaserMin && float64(teaser)/float64(len(loots)) >= tarpitTeaserRatio) {
 		v.Signals = append(v.Signals, "teaser_loot")
 	}
 
 	// ---- B. zero_yield：拿了多次，可用为零 ----
-	if len(o.loots) >= tarpitZeroYieldMin && usable == 0 {
+	if len(loots) >= tarpitZeroYieldMin && usable == 0 {
 		v.Signals = append(v.Signals, "zero_yield")
 	}
 
 	// ---- C. endless_chain：线索链无限延伸却无可用产出 ----
 	if usable == 0 {
-		if len(o.hops) >= tarpitChainMinHops {
+		if len(hops) >= tarpitChainMinHops {
 			v.Signals = append(v.Signals, "endless_chain")
-		} else if len(o.hops) == 0 && teaser >= tarpitTeaserMin {
+		} else if len(hops) == 0 && teaser >= tarpitTeaserMin {
 			hosts := map[string]bool{}
-			for _, l := range o.loots {
+			for _, l := range loots {
 				if l.Host != "" {
 					hosts[l.Host] = true
 				}
@@ -186,7 +214,7 @@ func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
 	}
 
 	// ---- D. stateless：写后读不持久（确定性生成，不落地存储） ----
-	for _, p := range o.probes {
+	for _, p := range probes {
 		if !p.Persisted {
 			v.Signals = append(v.Signals, "stateless")
 			break

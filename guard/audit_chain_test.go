@@ -254,6 +254,31 @@ func TestAuditLedgerWriteFailureVisible(t *testing.T) {
 	_ = g2.CloseAuditLedger()
 }
 
+// TestAuditLedgerReattachAfterWriteFailureNeverRewindsSeq：写失败摘句柄后内存链
+// 已领先文件尾，此时重挂同一账本不得把 Seq 倒回文件尾（否则内存审计出现重复序号）。
+func TestAuditLedgerReattachAfterWriteFailureNeverRewindsSeq(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-1.jsonl")
+	g := New()
+	if err := g.SetAuditLedger(path); err != nil {
+		t.Fatal(err)
+	}
+	_ = g.auditFile.Close() // 模拟写失败：句柄失效 → 记录落入内存链并被摘除
+	g.record("Bash", "allow", "", "lost-to-memory-1")
+	g.record("Bash", "allow", "", "lost-to-memory-2")
+	if st := g.AuditChain(); st.Seq != 2 || st.Failures == 0 {
+		t.Fatalf("setup: expected seq=2 with visible failure, got %+v", st)
+	}
+	if err := g.SetAuditLedger(path); err == nil {
+		t.Fatal("reattach with in-memory chain ahead of the ledger must be refused")
+	}
+	// 拒绝后内存链仍单调连续，不产生重复 Seq。
+	g.record("Bash", "allow", "", "after-refusal")
+	es := g.Audit()
+	if len(es) != 3 || es[0].Seq != 1 || es[1].Seq != 2 || es[2].Seq != 3 {
+		t.Fatalf("seq must stay monotonic after refused reattach: %+v", es)
+	}
+}
+
 // TestVerifyAuditLedgerMissingFile：文件未创建 → Valid=true, Entries=0。
 func TestVerifyAuditLedgerMissingFile(t *testing.T) {
 	rep, err := VerifyAuditLedger(filepath.Join(t.TempDir(), "nope.jsonl"))

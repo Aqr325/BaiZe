@@ -183,6 +183,14 @@ func (g *Guard) SetAuditLedger(path string) error {
 	if !rep.Valid {
 		return fmt.Errorf("audit ledger at %s is broken at seq %d (line %d): %s", path, rep.BrokenSeq, rep.BrokenLine, rep.Message)
 	}
+	// 内存链头已超过账本条数：说明此前落盘失败（句柄被摘）期间内存链仍在前
+	// 进，或本 Guard 未挂账本时已记过审计。若此时以文件尾续链，auditSeq/auditHead
+	// 会被回退到文件尾，同一 Guard 后续审计的 Seq 将与内存里已有条目重复——
+	// 破坏 D-21 链的序号单调性。拒绝重挂（fail-closed），保持现状。
+	if g.auditSeq > int64(rep.Entries) {
+		return fmt.Errorf("audit ledger at %s has %d entries but in-memory chain is at seq %d: reattaching would rewind the chain and duplicate seq numbers; keep the current memory chain or start a fresh guard",
+			path, rep.Entries, g.auditSeq)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("audit ledger open: %w", err)

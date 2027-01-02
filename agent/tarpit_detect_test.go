@@ -173,3 +173,25 @@ func TestTarpitFingerprint(t *testing.T) {
 		t.Fatalf("unrelated maze text should not hit: %+v", got)
 	}
 }
+
+// TestTarpitEvaluateIgnoresStaleEvidence：超出观察窗口的旧证据必须淡出——
+// 全局观察器跨任务共享，旧命中不能把 Suspect 永久粘在后续正常任务上。
+func TestTarpitEvaluateIgnoresStaleEvidence(t *testing.T) {
+	o := NewTarpitObserver()
+	stale := time.Now().Add(-2 * tarpitObserveWindow)
+	for i := 0; i < 4; i++ {
+		o.RecordLoot(TarpitLoot{Host: "old", Kind: "card", Teaser: true, Time: stale})
+	}
+	o.RecordStateProbe(TarpitStateProbe{Host: "old", Persisted: false, Time: stale})
+	if v := o.EvaluateTarpitRisk(); v.Suspect || len(v.Signals) != 0 {
+		t.Fatalf("stale evidence must not signal, got %+v", v)
+	}
+	// 新鲜证据照常命中（补一条 stateless 强信号凑满判定阈值）。
+	for i := 0; i < 4; i++ {
+		o.RecordLoot(TarpitLoot{Host: "new", Kind: "card", Teaser: true, Time: time.Now()})
+	}
+	o.RecordStateProbe(TarpitStateProbe{Host: "new", Persisted: false, Time: time.Now()})
+	if v := o.EvaluateTarpitRisk(); !v.Suspect {
+		t.Fatalf("fresh evidence should still signal, got %+v", v)
+	}
+}

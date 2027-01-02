@@ -158,6 +158,12 @@ func runSandboxBashForeground(ctx context.Context, tc *actool.ToolContext, comma
 		sb.kill()
 		_ = cmd.Wait()
 		sb.release()
+		// 若进程在 Start 与 attach 之间已被超时（CommandContext）杀掉，attach 必然
+		// 失败（进程/线程已不存在）——此时真实原因是「命令超时」，不能把 attach 的
+		// 底层错误（如 Windows ERROR_NO_MORE_FILES）当结论盖掉超时提示。
+		if cctx.Err() == context.DeadlineExceeded {
+			return actool.Errorf(fmt.Sprintf("[command timed out after %s]", timeout)), nil
+		}
 		return actool.Errorf("Error: sandbox attach: " + err.Error()), nil
 	}
 	waitErr := cmd.Wait()

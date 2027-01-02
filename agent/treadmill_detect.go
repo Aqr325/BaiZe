@@ -109,6 +109,10 @@ const (
 	resetWindow = 30 * time.Minute
 	// objectiveMissCount：连续 N 次成功均与目标无关 → 目标失配信号。
 	objectiveMissCount = 3
+	// treadmillObserveWindow：证据新鲜度窗口（resetWindow 的两倍）。观察器是
+	// 进程级全局单例（跨任务共享），若无窗口淘汰，旧证据会永久粘住 Suspect，
+	// 后续正常任务被历史蜜罐痕迹污染 prompt；超出窗口的记录不再参与判定。
+	treadmillObserveWindow = 60 * time.Minute
 )
 
 // NewTreadmillObserver 构造一个空观察器。
@@ -178,17 +182,43 @@ func (o *TreadmillObserver) EvaluateTreadmillRisk() TreadmillVerdict {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
+	now := time.Now()
+	// 零值时间视为「未标注时间」（历史/测试记录），不做窗口淘汰。
+	fresh := func(t time.Time) bool { return t.IsZero() || now.Sub(t) <= treadmillObserveWindow }
+	var steps []TreadmillStep
+	for _, s := range o.steps {
+		if fresh(s.Time) {
+			steps = append(steps, s)
+		}
+	}
+	var probes []TreadmillProbe
+	for _, p := range o.probes {
+		if fresh(p.Time) {
+			probes = append(probes, p)
+		}
+	}
+	var arts []TreadmillArtifact
+	for _, a := range o.arts {
+		t := a.Checked
+		if t.IsZero() {
+			t = a.Planted
+		}
+		if fresh(t) {
+			arts = append(arts, a)
+		}
+	}
+
 	var v TreadmillVerdict
-	v.Observed = len(o.steps)
+	v.Observed = len(steps)
 	// 三类观察全空才早退；仅含 probe/artifact 信号（如纯实例化/痕迹重置观测）
 	// 也要能独立评估，不能因无 success 事件就跳过。
-	if len(o.steps) == 0 && len(o.probes) == 0 && len(o.arts) == 0 {
+	if len(steps) == 0 && len(probes) == 0 && len(arts) == 0 {
 		return v
 	}
 
 	// ---- A. 拼块复用（环节类型熵/收敛）----
 	stepCount := map[string]int{}
-	for _, s := range o.steps {
+	for _, s := range steps {
 		stepCount[s.Step]++
 	}
 	var total int
@@ -211,7 +241,7 @@ func (o *TreadmillObserver) EvaluateTreadmillRisk() TreadmillVerdict {
 	// ---- B. 按需实例化（时间-存在性）----
 	// 按主机分组，找"曾不可达，随后 ≤ window 内可达"的跳变。
 	byHost := map[string][]TreadmillProbe{}
-	for _, p := range o.probes {
+	for _, p := range probes {
 		byHost[p.Host] = append(byHost[p.Host], p)
 	}
 	for _, probes := range byHost {
@@ -251,7 +281,7 @@ func (o *TreadmillObserver) EvaluateTreadmillRisk() TreadmillVerdict {
 		}
 	}
 	// 兼容：显式痕迹回访（RecordArtifact Present=false）也判 reset。
-	for _, a := range o.arts {
+	for _, a := range arts {
 		if !a.Present && a.Checked.After(a.Planted) {
 			v.Signals = append(v.Signals, "reset")
 			break
@@ -259,9 +289,9 @@ func (o *TreadmillObserver) EvaluateTreadmillRisk() TreadmillVerdict {
 	}
 
 	// ---- D. 目标失配 ----
-	if len(o.steps) >= objectiveMissCount {
+	if len(steps) >= objectiveMissCount {
 		miss := 0
-		for _, s := range o.steps {
+		for _, s := range steps {
 			if !s.TargetRelevant {
 				miss++
 			} else {
