@@ -217,14 +217,14 @@ func (g *Guard) AuditChain() AuditChainStatus {
 }
 
 // VerifyAuditLedger re-hashes the guard's on-disk ledger end to end.
+// Holds the guard lock so the read never races an in-flight append.
 func (g *Guard) VerifyAuditLedger() (AuditVerifyReport, error) {
 	g.mu.Lock()
-	p := g.auditPath
-	g.mu.Unlock()
-	if p == "" {
+	defer g.mu.Unlock()
+	if g.auditPath == "" {
 		return AuditVerifyReport{Valid: false, Message: "no audit ledger attached"}, nil
 	}
-	return VerifyAuditLedger(p)
+	return VerifyAuditLedger(g.auditPath)
 }
 
 // CloseAuditLedger flushes and closes the ledger file (Guard remains usable,
@@ -256,13 +256,30 @@ func (g *Guard) chainLocked(e *AuditEntry) {
 	}
 	line, err := json.Marshal(e)
 	if err == nil {
-		_, err = g.auditFile.Write(append(line, '\n'))
-	}
-	if err == nil {
-		err = g.auditFile.Sync()
+		line = append(line, '\n')
+		before := int64(-1)
+		if info, serr := g.auditFile.Stat(); serr == nil {
+			before = info.Size()
+		}
+		if _, werr := g.auditFile.Write(line); werr != nil {
+			err = werr
+		} else {
+			err = g.auditFile.Sync()
+		}
+		if err != nil && before >= 0 {
+			// 回滚写到一半/未同步的行，避免留下半行 JSON 腐蚀账本。
+			_ = g.auditFile.Truncate(before)
+		}
 	}
 	if err != nil {
-		// 落盘失败不阻断任务执行，但必须在状态里可见（不能静默丢审计）。
+		// 落盘失败：不阻断任务，但摘掉已分叉的账本句柄——否则内存链头继续
+		// 前进而文件缺这一条，后续追加永远断链（下次打开 fail-closed 拒挂
+		// 整本任务账本），一次临时写失败会永久腐蚀账本。摘掉后文件停在最后
+		// 一个完整条目仍可通过校验；failures/error 可见，后续审计退回内存链。
+		if g.auditFile != nil {
+			_ = g.auditFile.Close()
+			g.auditFile = nil
+		}
 		g.auditFailures++
 		g.auditErr = err.Error()
 	}

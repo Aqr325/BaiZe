@@ -143,6 +143,68 @@ func TestKillSwitchDefaultAppliesToAllGuards(t *testing.T) {
 	}
 }
 
+// 带外契约的另一半：文件删除即复位（运维 rm 即可，不必调 API）。
+// 修复前 Tripped() 读文件时把状态缓存进内存，rm 之后仍判熔断。
+func TestKillSwitchOutOfBandFileRemoveResets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "KILL_SWITCH")
+	ks := NewKillSwitch(path)
+
+	// 运维 touch 触发 → 判定熔断
+	if err := os.WriteFile(path, []byte("应急"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tripped, _ := ks.Tripped(); !tripped {
+		t.Fatal("file exists ⇒ tripped")
+	}
+	if st := ks.Status(); !st.Tripped || st.Source != "file" || st.Since == 0 {
+		t.Fatalf("status after file trip: %+v", st)
+	}
+
+	// 运维 rm 文件 → 直接复位，无需 API Reset
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if tripped, reason := ks.Tripped(); tripped {
+		t.Fatalf("file removed ⇒ must reset, still tripped: %q", reason)
+	}
+	if st := ks.Status(); st.Tripped || st.Source != "" || st.Since != 0 {
+		t.Fatalf("status after out-of-band remove: %+v", st)
+	}
+
+	// API Trip 也会写同一个文件；此时 rm 文件同样等价于复位
+	if err := ks.Trip("API 拉闸", "api"); err != nil {
+		t.Fatal(err)
+	}
+	if tripped, _ := ks.Tripped(); !tripped {
+		t.Fatal("API Trip should trip")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if tripped, _ := ks.Tripped(); tripped {
+		t.Fatal("API trip file removed ⇒ must reset")
+	}
+}
+
+// Trip 写带外文件失败时：返回错误但内存态兜底（fail-closed，不放行）。
+func TestKillSwitchTripFileWriteFailureFallsBackToMemory(t *testing.T) {
+	// 父目录不存在 → WriteFile 失败
+	path := filepath.Join(t.TempDir(), "missing-dir", "KILL_SWITCH")
+	ks := NewKillSwitch(path)
+	if err := ks.Trip("磁盘不可写", "api"); err == nil {
+		t.Fatal("Trip should report file write error")
+	}
+	if tripped, reason := ks.Tripped(); !tripped || reason != "磁盘不可写" {
+		t.Fatalf("memory fallback must keep tripped: tripped=%v reason=%q", tripped, reason)
+	}
+	if err := ks.Reset(); err != nil {
+		t.Fatalf("Reset err: %v", err)
+	}
+	if tripped, _ := ks.Tripped(); tripped {
+		t.Fatal("Reset must clear memory fallback")
+	}
+}
+
 func TestKillSwitchTruncatesLongReason(t *testing.T) {
 	ks := NewKillSwitch("")
 	long := strings.Repeat("原", killSwitchReasonMax+50)

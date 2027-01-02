@@ -32,13 +32,18 @@ type KillSwitchStatus struct {
 }
 
 // KillSwitch 是独立带外熔断开关。path 为空时为纯内存开关（测试/嵌入式场景）。
+//
+// 语义（path 非空时）：带外文件是唯一事实源——文件存在即熔断，删掉文件即复位
+// （运维在宿主机 rm 即可，不必调 API）。latched 只在没有文件通道（path==""）
+// 或 Trip 写文件失败时兜底，不覆盖「删除标志文件 = 复位」的带外契约。
 type KillSwitch struct {
-	mu      sync.RWMutex
-	path    string
-	tripped bool
-	reason  string
-	source  string
-	since   time.Time
+	mu       sync.RWMutex
+	path     string
+	latched  bool // 内存兜底：path 为空，或 Trip 写带外文件失败
+	fileSeen bool // 上次判定时带外文件是否存在（仅用于 since/source 展示）
+	reason   string
+	source   string
+	since    time.Time
 }
 
 // NewKillSwitch 构造一个以 path 为带外标志文件的熔断开关。
@@ -59,45 +64,71 @@ func (k *KillSwitch) Path() string {
 
 // Tripped 返回当前是否熔断及原因。
 // 带外文件存在性每次现查（不缓存）——这是「带外」的立足点：运维 touch 文件后
-// 下一笔调用立即生效，不需要重启、不需要 API 鉴权、不需要控制台存活。
+// 下一笔调用立即生效，不需要重启、不需要 API 鉴权、不需要控制台存活；
+// 反之运维 rm 文件即复位。
 func (k *KillSwitch) Tripped() (bool, string) {
 	if k == nil {
 		return false, ""
 	}
 	k.mu.RLock()
 	path := k.path
-	memTripped := k.tripped
-	memReason := k.reason
 	k.mu.RUnlock()
 
 	// 带外文件：存在即熔断，内容即原因（空文件用默认文案）。
 	if path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			reason := strings.TrimSpace(string(data))
+		if _, statErr := os.Stat(path); statErr == nil {
+			reason := ""
+			if data, err := os.ReadFile(path); err == nil {
+				reason = strings.TrimSpace(string(data))
+			}
 			if reason == "" {
 				reason = "带外熔断开关文件已建立（" + filepath.Base(path) + "）"
 			}
 			reason = truncateReason(reason)
 			// 记下文件触发状态，供 Status() 展示来源（不改写文件）。
 			k.mu.Lock()
-			if !k.tripped || k.source == "" {
-				k.tripped = true
-				k.reason = reason
-				if k.source == "" {
-					k.source = "file"
-				}
+			if !k.fileSeen {
+				k.fileSeen = true
 				if k.since.IsZero() {
 					k.since = time.Now()
 				}
+				if k.source == "" {
+					k.source = "file"
+				}
+			}
+			k.reason = reason
+			k.mu.Unlock()
+			return true, reason
+		} else if !os.IsNotExist(statErr) {
+			// 标志文件状态无法判定（权限/IO 异常）：fail-safe 按已熔断处理。
+			reason := truncateReason("带外熔断开关文件不可判定，按熔断处理：" + statErr.Error())
+			k.mu.Lock()
+			if k.since.IsZero() {
+				k.since = time.Now()
+			}
+			if k.source == "" {
+				k.source = "file"
 			}
 			k.mu.Unlock()
 			return true, reason
 		}
+		k.mu.Lock()
+		k.fileSeen = false
+		if !k.latched {
+			// 无内存兜底：文件不存在即完全复位（清掉上次 trip 的 since/来源/原因，
+			// 免得下次由外部文件再次触发时显示过期时间与来源）。
+			k.since = time.Time{}
+			k.source = ""
+			k.reason = ""
+		}
+		latched, reason := k.latched, k.reason
+		k.mu.Unlock()
+		return latched, reason
 	}
-	if memTripped {
-		return true, memReason
-	}
-	return false, ""
+
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	return k.latched, k.reason
 }
 
 // Trip 拉闸：置内存态并写带外标志文件（写失败不阻断——内存态已生效，返回 err 供调用方记录）。
@@ -113,15 +144,21 @@ func (k *KillSwitch) Trip(reason, source string) error {
 		source = "api"
 	}
 	k.mu.Lock()
-	k.tripped = true
 	k.reason = reason
 	k.source = source
 	k.since = time.Now()
 	path := k.path
+	k.latched = path == "" // 没有文件通道时内存态生效；写文件失败再兜底
 	k.mu.Unlock()
 
-	if path != "" {
-		return os.WriteFile(path, []byte(reason+"\n"), 0o644)
+	if path == "" {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(reason+"\n"), 0o644); err != nil {
+		k.mu.Lock()
+		k.latched = true
+		k.mu.Unlock()
+		return err
 	}
 	return nil
 }
@@ -132,7 +169,8 @@ func (k *KillSwitch) Reset() error {
 		return nil
 	}
 	k.mu.Lock()
-	k.tripped = false
+	k.latched = false
+	k.fileSeen = false
 	k.reason = ""
 	k.source = ""
 	k.since = time.Time{}

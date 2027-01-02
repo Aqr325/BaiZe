@@ -232,6 +232,26 @@ func TestAuditLedgerWriteFailureVisible(t *testing.T) {
 	if len(entries) != 1 || entries[0].Seq != 1 {
 		t.Fatalf("memory audit lost: %+v", entries)
 	}
+	// 写失败后账本句柄被摘下：不能一边让内存链头前进、一边往文件追加出
+	// 永久断链（下一次打开会 fail-closed 拒挂整本账本）。
+	if st.Enabled {
+		t.Fatalf("broken ledger handle must be detached after write failure: %+v", st)
+	}
+	// 后续记录只走内存链，不 panic、序号连续。
+	g.record("Bash", "allow", "", "after failure")
+	if es := g.Audit(); len(es) != 2 || es[1].Seq != 2 || es[1].PrevHash != es[0].Hash {
+		t.Fatalf("in-memory chain must continue after detach: %+v", es)
+	}
+	// 磁盘上的账本停在最后一次成功条目，仍可通过校验并可被重新挂载续写。
+	rep, err := VerifyAuditLedger(path)
+	if err != nil || !rep.Valid {
+		t.Fatalf("on-disk ledger must remain valid after detach: %+v err=%v", rep, err)
+	}
+	g2 := New()
+	if err := g2.SetAuditLedger(path); err != nil {
+		t.Fatalf("detached ledger must be reopenable: %v", err)
+	}
+	_ = g2.CloseAuditLedger()
 }
 
 // TestVerifyAuditLedgerMissingFile：文件未创建 → Valid=true, Entries=0。

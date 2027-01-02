@@ -42,7 +42,14 @@ func (s *Server) tripKillSwitch(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	err := ks.Trip(req.Reason, "api")
-	resp := map[string]any{"tripped": true, "reason": req.Reason, "source": "api"}
+	st := ks.Status()
+	resp := map[string]any{
+		"tripped": st.Tripped,
+		"reason":  st.Reason,
+		"source":  st.Source,
+		"since":   st.Since,
+		"path":    st.Path,
+	}
 	if err != nil {
 		// 内存态已生效（Tripped() 仍返回 true），但带外文件没写成——明确暴露而非静默。
 		resp["file_error"] = err.Error()

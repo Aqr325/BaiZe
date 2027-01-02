@@ -113,13 +113,20 @@ type Guard struct {
 }
 
 // SetKillSwitch installs a per-guard 带外熔断开关. nil = use DefaultKillSwitch().
-func (g *Guard) SetKillSwitch(k *KillSwitch) { g.killSwitch = k }
+func (g *Guard) SetKillSwitch(k *KillSwitch) {
+	g.mu.Lock()
+	g.killSwitch = k
+	g.mu.Unlock()
+}
 
 // killSwitchForGate returns the kill switch this gate should consult:
 // per-guard override first, then the process-wide default.
 func (g *Guard) killSwitchForGate() *KillSwitch {
-	if g.killSwitch != nil {
-		return g.killSwitch
+	g.mu.Lock()
+	k := g.killSwitch
+	g.mu.Unlock()
+	if k != nil {
+		return k
 	}
 	return DefaultKillSwitch()
 }

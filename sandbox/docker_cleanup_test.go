@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -114,9 +115,23 @@ func (f *fakeDocker) seen(prefix string) bool {
 	return false
 }
 
+// shortUnixSocketPath returns a path for a test unix socket that stays under
+// the platform limit (108 bytes on Windows AF_UNIX). t.TempDir() embeds the
+// test name, so long subtest names overflow the limit and net.Listen fails
+// with "bind: invalid argument".
+func shortUnixSocketPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "bz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "d.sock")
+}
+
 func newFakeDockerBackend(t *testing.T, f http.Handler) *DockerBackend {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "docker.sock")
+	sock := shortUnixSocketPath(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
