@@ -16,9 +16,11 @@ func TestUntrustedPromptBlockContainsAntiDetectionConstraints(t *testing.T) {
 		"诱导拒答",
 		"循环诱饵/部分成功诱饵",
 		"产物即执行诱饵",
-		"反制型蜜罐",  // DARKNAVY deepot 主动反制
-		"自动取证企图", // deepot 接管控制端后自动取证
-		"反制接管迹象", // 控制端异常/被接管
+		"反制型蜜罐",       // DARKNAVY deepot 主动反制
+		"自动取证企图",      // deepot 接管控制端后自动取证
+		"反制接管迹象",      // 控制端异常/被接管
+		"单源伪成功嫌疑",     // A-MIRROR：E′ 伪进展，confirmed 前须第二独立路径佐证
+		"延迟满足/镜像世界特征", // A-MIRROR：每步成功且恰好解锁下一层 = 放饵指纹
 	}
 	for _, kw := range need {
 		if !strings.Contains(untrustedPromptBlock, kw) {
