@@ -377,3 +377,46 @@ func TestSetTreadmillTaskVerdictZeroFallsBackToDefault(t *testing.T) {
 		t.Fatal("ClearTreadmillTaskVerdict(0) 应清除默认结论")
 	}
 }
+
+// TestTreadmillAcceptsProbeHost：probe 按任务路由的接收端判定。
+// 空 scope fail-open；命中 pattern（精确/子域/通配/CIDR/URL 型）喂入；
+// 不命中与拼接误配（Contains 语义已刻意弃用）丢弃。
+func TestTreadmillAcceptsProbeHost(t *testing.T) {
+	// 空 scope：fail-open（无法证伪不相关，宁可多看）
+	o := NewTreadmillObserver()
+	if !o.AcceptsProbeHost("anything.example.com") {
+		t.Fatal("空 scope 应 fail-open 喂入")
+	}
+	if o.AcceptsProbeHost("") {
+		t.Fatal("空 host 不应喂入任务级观察器")
+	}
+
+	// 非空 scope：精确 / 子域 / 通配 / CIDR / URL 型
+	o2 := NewTreadmillObserver()
+	o2.SetScope([]string{
+		"target.example.com",       // exact_domain
+		"*.lab.example.com",        // 通配子域
+		"10.20.0.0/24",             // CIDR
+		"https://web.example.com/", // URL 型 allow 规则
+	})
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"target.example.com", true},                   // 精确
+		{"TARGET.EXAMPLE.COM", true},                   // 大小写不敏感
+		{"sub.target.example.com", true},               // 子域
+		{"sub.lab.example.com", true},                  // 通配子域
+		{"10.20.0.77", true},                           // CIDR 网段内
+		{"10.20.1.77", false},                          // 网段外
+		{"web.example.com", true},                      // URL 型剥 scheme/path 后精确命中
+		{"other.net", false},                           // 无关主机
+		{"evil-target.example.com.attacker.io", false}, // Contains 已弃用：拼接不误配
+		{"notlab.example.com", false},                  // 非子域后缀不误配
+	}
+	for _, c := range cases {
+		if got := o2.AcceptsProbeHost(c.host); got != c.want {
+			t.Errorf("AcceptsProbeHost(%q) = %v, want %v", c.host, got, c.want)
+		}
+	}
+}

@@ -31,6 +31,7 @@ package agent
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -157,6 +158,73 @@ func (o *TreadmillObserver) RecordProbe(p TreadmillProbe) {
 	if len(o.probes) > treadmillMaxProbes {
 		o.probes = o.probes[len(o.probes)-treadmillMaxProbes:]
 	}
+}
+
+// AcceptsProbeHost 判定主机可达性 probe 是否与该观察器关联的任务相关——
+// probe 按任务路由的接收端判定（2027-01-02）。背景：traffic sink 层没有任务
+// 上下文（代理流量不按任务打标），可达性 probe 只能广播喂入；广播会把其他
+// 任务触碰的主机也写进本任务的 probe 列表，跨任务污染证据。本方法用
+// SetScope 喂入的任务授权范围（任务 allow 规则 pattern）在接收端过滤。
+//
+// 语义（与 feedTreadmillSuccess 的相关性判定对齐：无范围不证伪）：
+//   - host 为空 → false（无主机名的 probe 不喂任何任务级观察器；默认观察器
+//     仍收全局，不受此限）。
+//   - scope 为空（任务未声明授权范围）→ true（fail-open：无法证伪不相关，
+//     宁可多看，不饿死任务早期的 instantiation 信号）。
+//   - scope 非空 → host 须命中任一 pattern 才喂入。
+//
+// 匹配语义：SetScope 只保留 pattern 字符串（丢弃 exact/fuzzy/cidr 的 Kind 信
+// 息），因此按超集归一化后做【精确相等 / 子域后缀】匹配 + "*." 通配前缀剥离 +
+// CIDR 网段判定（host 为 IP 时）+ URL 型 pattern 剥 scheme/path。刻意【不用】
+// Contains 宽松匹配：fuzzy 语义会让 "evil-target.example.com.attacker.io" 拼接
+// 命中 "target.example.com" 的范围——路由过滤的目的是削减跨任务污染，误配进
+// 来的方向是错的；漏配方向由 空 scope fail-open + watchdog 周期刷新 scope 兜底。
+func (o *TreadmillObserver) AcceptsProbeHost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.scope) == 0 {
+		return true
+	}
+	for _, p := range o.scope {
+		if probeHostMatchesPattern(host, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// probeHostMatchesPattern 匹配单个 scope pattern（SetScope 已小写归一）：
+// URL 型 pattern 剥 scheme/path、"*." 通配剥离后，host 须与其精确相等或为
+// 其子域（HasSuffix "."+pattern）；CIDR pattern 且 host 为 IP 时按网段判定。
+func probeHostMatchesPattern(host, pattern string) bool {
+	// URL 型 pattern（带 scheme）剥 scheme 与 path——注意必须先于 CIDR 判定，
+	// 否则 IndexAny("/?#") 会把 "10.20.0.0/24" 的网段位截掉。
+	if i := strings.Index(pattern, "://"); i >= 0 {
+		pattern = pattern[i+3:]
+		if i := strings.IndexAny(pattern, "/?#"); i >= 0 {
+			pattern = pattern[:i]
+		}
+	}
+	if strings.HasPrefix(pattern, "*.") {
+		pattern = pattern[2:]
+	}
+	pattern = strings.TrimSuffix(pattern, ":")
+	if pattern == "" {
+		return false
+	}
+	// CIDR pattern：host 是 IP 时按网段判定（对齐 asset_intercept_match 的 cidr Kind）。
+	if strings.Contains(pattern, "/") {
+		if _, ipnet, err := net.ParseCIDR(pattern); err == nil {
+			if pip := net.ParseIP(host); pip != nil {
+				return ipnet.Contains(pip)
+			}
+		}
+	}
+	return host == pattern || strings.HasSuffix(host, "."+pattern)
 }
 
 // RecordArtifact 记录一次痕迹持久性测试结果。

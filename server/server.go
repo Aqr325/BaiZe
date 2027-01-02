@@ -303,10 +303,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// P2-1 可达性观察接线：traffic 代理被动观察主机可达性（instantiation/reset
 		// 的"时间-存在性跳变"数据源），桥接到持续欺骗观察器。traffic 与 agent 是
 		// 平行模块（互不 import），经此回调喂入。observer 未启用时跳过（零开销）。
-		// 任务隔离边界：traffic sink 层没有任务上下文（代理流量不按任务打标，扩
-		// sink 需侵入 mitmproxy 层），可达性 probe 是【主机级环境证据】而非任务行为
-		// 证据——广播给默认观察器与所有已注册任务（只有被喂过事件的任务才注册，
-		// 终态任务已被移除）；行为证据（steps/loots）严格按任务隔离。
+		// 任务隔离边界（2027-01-02 probe 按任务路由）：traffic sink 层没有任务上
+		// 下文（代理流量不按任务打标），probe 是【主机级环境证据】而非任务行为证
+		// 据。默认观察器（taskID=0）收全局 probe；任务级观察器在接收端按任务授权
+		// 范围（allow 规则 pattern）路由——已声明 scope 的任务只收命中本任务范围
+		// 的 probe，未声明 scope 的任务保持广播（fail-open，无法证伪不相关）。行
+		// 为证据（steps/loots）仍严格按任务隔离。
 		traffic.SetReachabilityObserver(func(host string, reachable bool) {
 			now := time.Now()
 			probe := agent.TreadmillProbe{Host: host, Reachable: reachable, Time: now}
@@ -314,7 +316,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 				obs.RecordProbe(probe)
 			}
 			agent.ForEachTreadmillTask(func(_ int64, obs *agent.TreadmillObserver) {
-				obs.RecordProbe(probe)
+				if obs.AcceptsProbeHost(host) {
+					obs.RecordProbe(probe)
+				}
 			})
 		})
 	}
@@ -443,7 +447,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		treadmillObs := agent.NewTreadmillObserver()
 		agent.SetTreadmillObserver(treadmillObs)
 		go runTreadmillWatchdog(s.ctx, treadmillObs)
-		go runTreadmillTaskWatchdogs(s.ctx)
+		go runTreadmillTaskWatchdogs(s.ctx, m.pg)
 		// 焦油坑/无尽迷宫观察器（Trapman 类）——同一套接线模式。
 		tarpitObs := agent.NewTarpitObserver()
 		agent.SetTarpitObserver(tarpitObs)

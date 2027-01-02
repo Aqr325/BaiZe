@@ -124,9 +124,12 @@ func runTreadmillWatchdog(ctx context.Context, obs *agent.TreadmillObserver) {
 }
 
 // runTreadmillTaskWatchdogs 周期评估所有已注册的任务级观察器（按任务隔离）：
-// 逐任务 EvaluateTreadmillRisk，命中信号 → SetTreadmillTaskVerdict（只影响该任务
-// 自己的 prompt），信号消失 → ClearTreadmillTaskVerdict。30s 周期、跟随 ctx 退出。
-func runTreadmillTaskWatchdogs(ctx context.Context) {
+// 先刷新任务授权范围（scope 随 allow 规则可能中途变更；只靠凭据成功事件刷新
+// 会用旧范围做 probe 路由——2027-01-02 起 probe 按 AcceptsProbeHost 过滤，
+// scope 陈旧会漏喂/错喂，故随 watchdog 周期重刷）。
+// 命中信号 → SetTreadmillTaskVerdict（只影响该任务自己的 prompt），信号消失 →
+// ClearTreadmillTaskVerdict。30s 周期、跟随 ctx 退出。
+func runTreadmillTaskWatchdogs(ctx context.Context, pg *db.DB) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -135,6 +138,9 @@ func runTreadmillTaskWatchdogs(ctx context.Context) {
 			return
 		case <-ticker.C:
 			agent.ForEachTreadmillTask(func(taskID int64, obs *agent.TreadmillObserver) {
+				if pg != nil {
+					obs.SetScope(treadmillScopeHosts(pg, taskID))
+				}
 				v := obs.EvaluateTreadmillRisk()
 				if len(v.Signals) > 0 {
 					agent.SetTreadmillTaskVerdict(taskID, v)
