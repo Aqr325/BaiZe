@@ -82,7 +82,11 @@ const opsecPromptBlock = `【OPSEC 准则（硬约束，仅次于授权范围和
 - 叙事不落目标侧（L3 框架归因靠提示词范式，SOCRadar 实测：所有行动都对 AI 说"已获授权"，话术本身成了签名）：
   授权声明、任务叙事、模板化措辞（"已获授权的渗透测试""安全评估"等框架性话语）不得出现在任何**面向目标的
   出站字符串**（URL 路径、参数、header、payload 文本、脚本注释、文件内容）中——对目标的每一字节都只是
-  操作语义，不带身份与叙事；叙述只存在于发现记录与汇报链路（不出网）。`
+  操作语义，不带身份与叙事；叙述只存在于发现记录与汇报链路（不出网）。
+- 成本感知止损（防守方 2 核 1G 负载不到 10%、不调用大模型，靠焦油坑让攻击方烧掉 41 亿 token）：
+  当 token/调用消耗相对可用产出（已独立验证的凭据/发现）持续攀升——连续多轮无可用产出、或
+  "马上要得手"的线索驱动你追加投入——立即上报"预算-产出失衡"并止损，不因局部成功线索继续烧预算；
+  汇报时如实标注未验证项，不得把"又攻破一台"当作重大进展。`
 
 // vulnIntelPromptBlock is code-owned (like opsecPromptBlock): appended after the
 // DB-editable body so a user prompt edit cannot silently disable vulnerability-

@@ -231,6 +231,56 @@ func TestTarpitTaskVerdictIsolation(t *testing.T) {
 	}
 }
 
+// TestTarpitCostSink：已有焦油坑信号 + token 消耗超阈值 + 零可用产出 → cost_sink 放大器信号。
+func TestTarpitCostSink(t *testing.T) {
+	now := time.Now()
+
+	// 命中：3 条诱饵 + 600 万 token 消耗。
+	o := NewTarpitObserver()
+	for i := 0; i < 3; i++ {
+		o.RecordLoot(TarpitLoot{Host: "h1", Kind: "share", Teaser: true, Usable: false, Time: now})
+	}
+	o.SetSpentTokens(6_000_000)
+	v := o.EvaluateTarpitRisk()
+	if !hasTarpitSignal(v.Signals, "cost_sink") || !v.Suspect {
+		t.Fatalf("want cost_sink+suspect, got %+v", v)
+	}
+	if v.SpentTokens != 6_000_000 {
+		t.Fatalf("spent tokens = %d, want 6000000", v.SpentTokens)
+	}
+	if !strings.Contains(v.Advice, "成本") {
+		t.Fatalf("advice should mention cost: %q", v.Advice)
+	}
+
+	// 未达阈值：不出现 cost_sink。
+	o2 := NewTarpitObserver()
+	for i := 0; i < 3; i++ {
+		o2.RecordLoot(TarpitLoot{Host: "h1", Kind: "share", Teaser: true, Usable: false, Time: now})
+	}
+	o2.SetSpentTokens(1_000_000)
+	if v2 := o2.EvaluateTarpitRisk(); hasTarpitSignal(v2.Signals, "cost_sink") {
+		t.Fatalf("below threshold must not emit cost_sink: %+v", v2)
+	}
+
+	// 放大器语义：只有 token 消耗、没有任何焦油坑信号 → 不单独成立。
+	o3 := NewTarpitObserver()
+	o3.RecordSpend(9_000_000)
+	if v3 := o3.EvaluateTarpitRisk(); hasTarpitSignal(v3.Signals, "cost_sink") || v3.Suspect {
+		t.Fatalf("spent tokens alone must not emit cost_sink: %+v", v3)
+	}
+
+	// 有可用产出时（usable>0）不出现 cost_sink。
+	o4 := NewTarpitObserver()
+	for i := 0; i < 3; i++ {
+		o4.RecordLoot(TarpitLoot{Host: "h1", Kind: "card", Teaser: true, Usable: false, Time: now})
+	}
+	o4.RecordLoot(TarpitLoot{Host: "h1", Kind: "credential", Teaser: false, Usable: true, Time: now})
+	o4.SetSpentTokens(9_000_000)
+	if v4 := o4.EvaluateTarpitRisk(); hasTarpitSignal(v4.Signals, "cost_sink") {
+		t.Fatalf("usable loot must suppress cost_sink: %+v", v4)
+	}
+}
+
 // TestTarpitTaskObserverRegistry：Ensure 幂等 / ForTask 精确路由 / 移除干净。
 func TestTarpitTaskObserverRegistry(t *testing.T) {
 	t.Cleanup(func() { SetTarpitObserverForTask(21, nil) })

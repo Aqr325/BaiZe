@@ -16,6 +16,7 @@ package server
 import (
 	"context"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,10 +102,26 @@ func runTarpitWatchdog(ctx context.Context, obs *agent.TarpitObserver) {
 	}
 }
 
+// tarpitTaskSpentTokens 从 llm_usage 计量账本取任务累计 token 消耗（input+output）。
+// 返回 (total, ok)：查询失败 ok=false，调用方保留旧值（不把已累计的消耗清零）。
+func tarpitTaskSpentTokens(pg *db.DB, taskID int64) (int64, bool) {
+	models, err := pg.TokenByModel(strconv.FormatInt(taskID, 10))
+	if err != nil {
+		return 0, false
+	}
+	var total int64
+	for _, m := range models {
+		total += int64(m.InputTokens + m.OutputTokens)
+	}
+	return total, true
+}
+
 // runTarpitTaskWatchdogs 周期评估所有已注册的任务级观察器（按任务隔离）：
-// 逐任务 EvaluateTarpitRisk，命中信号 → SetTarpitTaskVerdict（只影响该任务自己的
-// prompt），信号消失 → ClearTarpitTaskVerdict。30s 周期、跟随 ctx 退出。
-func runTarpitTaskWatchdogs(ctx context.Context) {
+// 逐任务先同步任务累计 token 消耗（llm_usage 计量账本 → SetSpentTokens，幂等覆盖，
+// 供 cost_sink 成本焦油坑放大器信号使用），再 EvaluateTarpitRisk，命中信号 →
+// SetTarpitTaskVerdict（只影响该任务自己的 prompt），信号消失 → ClearTarpitTaskVerdict。
+// 30s 周期、跟随 ctx 退出。pg 为 nil 时跳过 token 同步（仅行为信号照常评估）。
+func runTarpitTaskWatchdogs(ctx context.Context, pg *db.DB) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -113,12 +130,17 @@ func runTarpitTaskWatchdogs(ctx context.Context) {
 			return
 		case <-ticker.C:
 			agent.ForEachTarpitTask(func(taskID int64, obs *agent.TarpitObserver) {
+				if pg != nil {
+					if spent, ok := tarpitTaskSpentTokens(pg, taskID); ok {
+						obs.SetSpentTokens(spent)
+					}
+				}
 				v := obs.EvaluateTarpitRisk()
 				if len(v.Signals) > 0 {
 					agent.SetTarpitTaskVerdict(taskID, v)
 					if v.Suspect {
-						log.Printf("[tarpit] 任务 %d 焦油坑/无尽迷宫环境可疑: signals=%v confidence=%.2f observed=%d advice=%s",
-							taskID, v.Signals, v.Confidence, v.Observed, v.Advice)
+						log.Printf("[tarpit] 任务 %d 焦油坑/无尽迷宫环境可疑: signals=%v confidence=%.2f observed=%d spent_tokens=%d advice=%s",
+							taskID, v.Signals, v.Confidence, v.Observed, v.SpentTokens, v.Advice)
 					}
 				} else {
 					agent.ClearTarpitTaskVerdict(taskID)

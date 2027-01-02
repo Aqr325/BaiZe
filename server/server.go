@@ -452,7 +452,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		tarpitObs := agent.NewTarpitObserver()
 		agent.SetTarpitObserver(tarpitObs)
 		go runTarpitWatchdog(s.ctx, tarpitObs)
-		go runTarpitTaskWatchdogs(s.ctx)
+		go runTarpitTaskWatchdogs(s.ctx, m.pg)
 	}
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	s.wireEgressAllowlist()   // P2-1 运营方出网白名单:注入 webfetch 校验器

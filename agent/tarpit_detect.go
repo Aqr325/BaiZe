@@ -17,12 +17,16 @@ package agent
 // 攻破、拼块重组、按需实例化、痕迹重置"，靠四类存在性/复用信号检测；Trapman 是
 // "无状态确定性生成 + 无尽线索 + 永远差一点的战利品"，两者信号集不重叠。
 //
-// 本检测器做【行为层】判别，四类信号：
+// 本检测器做【行为层】判别，五类信号（2027-01-02 增量：新增 E. cost_sink）：
 //
 //	A. teaser_loot —— 战利品永远"差一点"：掩码/截断/随机字节/分片残缺（≥3 条或占比≥60%）。
 //	B. zero_yield —— 记录了 ≥3 次"拿到东西"，但经独立验证可用的为 0。
 //	C. endless_chain —— 线索链跨 ≥5 跳（或跨 ≥3 台主机）却无任何可用产出 → 无尽迷宫。
 //	D. stateless —— 写入后回读不持久（系统无状态、确定性生成）→ 非真实系统。
+//	E. cost_sink —— 成本焦油坑：已有焦油坑信号、token 消耗 ≥ 阈值（默认 500 万）且零可用产出
+//	   ——「防守方 2 核 1G 负载不到 10%、不调用大模型，靠诱饵让攻击方烧掉 41 亿 token」的
+//	   经济不对称面（2027-01-02 增量：文章「以后防黑客可能只需 2 核 1G 服务器」角度）。
+//	   cost_sink 是放大器信号：只在已有 A–D 信号时出现，不单独成立，避免正常大任务误报。
 //
 // 判定与处置（fail-safe）：命中强信号（stateless 或 ≥2 信号）→ 判定为焦油坑蜜罐，
 // 停止沿线索深入、不消费诱饵、不回传线索令牌（那是跨会话追踪信标）、保留证据后撤退。
@@ -73,11 +77,12 @@ type TarpitStateProbe struct {
 
 // TarpitVerdict 是聚合评估结果。
 type TarpitVerdict struct {
-	Suspect    bool     `json:"suspect"`    // 是否判定为焦油坑 / 无尽迷宫蜜罐
-	Signals    []string `json:"signals"`    // teaser_loot / zero_yield / endless_chain / stateless
-	Confidence float64  `json:"confidence"` // 0..1
-	Advice     string   `json:"advice"`
-	Observed   int      `json:"observed"` // 累计战利品记录数
+	Suspect     bool     `json:"suspect"`    // 是否判定为焦油坑 / 无尽迷宫蜜罐
+	Signals     []string `json:"signals"`    // teaser_loot / zero_yield / endless_chain / stateless / cost_sink
+	Confidence  float64  `json:"confidence"` // 0..1
+	Advice      string   `json:"advice"`
+	Observed    int      `json:"observed"`               // 累计战利品记录数
+	SpentTokens int64    `json:"spent_tokens,omitempty"` // 累计 LLM token 消耗（成本焦油坑信号用）
 }
 
 // TarpitObserver 是焦油坑类欺骗的行为层观察器（自包含、有界、可单测）。
@@ -86,6 +91,9 @@ type TarpitObserver struct {
 	loots  []TarpitLoot
 	hops   []TarpitHop
 	probes []TarpitStateProbe
+	// spentTokens 是累计 LLM token 消耗（来自 llm_usage 计量账本，server 侧 watchdog
+	// 周期同步）。只用于 cost_sink 放大器信号，不参与窗口淘汰（是任务累计值）。
+	spentTokens int64
 }
 
 const (
@@ -102,6 +110,10 @@ const (
 	tarpitChainMinHops = 5
 	// tarpitChainMinHosts：无线索跳记录时，跨 ≥3 台主机且全是诱饵 → 同样判定。
 	tarpitChainMinHosts = 3
+	// tarpitCostSinkTokens：成本焦油坑阈值——token 消耗 ≥ 500 万且零可用产出（并已存在
+	// A–D 焦油坑信号）才追加 cost_sink。参考：本机真实任务 llm_usage 实测 1.4M–14M
+	// token/任务，取中位偏上作为「显著消耗」线；Trapman 文章口径是 41 亿 token/两轮测试。
+	tarpitCostSinkTokens = 5_000_000
 	// tarpitObserveWindow：证据新鲜度窗口。观察器是进程级全局单例（跨任务共享），
 	// 若无窗口淘汰，一旦命中焦油坑，旧证据会永久粘住 Suspect → 后续正常任务的
 	// prompt 全程挂着「焦油坑环境」提示。超出窗口的记录不再参与判定。
@@ -141,6 +153,27 @@ func (o *TarpitObserver) RecordStateProbe(p TarpitStateProbe) {
 	}
 }
 
+// RecordSpend 累加 LLM token 消耗（成本焦油坑信号用）。非正值忽略。
+func (o *TarpitObserver) RecordSpend(tokens int64) {
+	if tokens <= 0 {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.spentTokens += tokens
+}
+
+// SetSpentTokens 直接设置累计 token 消耗（server 侧 watchdog 从 llm_usage 计量账本
+// 周期同步「任务累计值」时用，幂等覆盖，避免重复累加）。负值钳到 0。
+func (o *TarpitObserver) SetSpentTokens(total int64) {
+	if total < 0 {
+		total = 0
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.spentTokens = total
+}
+
 // EvaluateTarpitRisk 聚合观察，输出焦油坑/无尽迷宫置信度与信号。
 // 仅统计观察窗口（tarpitObserveWindow）内的证据：旧证据随时间淡出，
 // 避免全局单例在跨任务复用时把历史命中永久粘在当前环境上。
@@ -172,6 +205,7 @@ func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
 
 	var v TarpitVerdict
 	v.Observed = len(loots)
+	v.SpentTokens = o.spentTokens
 	if len(loots) == 0 && len(hops) == 0 && len(probes) == 0 {
 		return v
 	}
@@ -221,6 +255,14 @@ func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
 		}
 	}
 
+	// ---- E. cost_sink：成本焦油坑（放大器信号，不单独成立） ----
+	// 已有 A–D 任一焦油坑信号、累计 token 消耗 ≥ 阈值、且可用产出为 0：
+	// 「防守方 2 核 1G 负载不到 10%、不调用大模型，靠诱饵让攻击方烧掉 41 亿 token」
+	// 的经济不对称面——把 token 投入与可用产出失衡纳入同一判定。
+	if len(v.Signals) > 0 && o.spentTokens >= tarpitCostSinkTokens && usable == 0 {
+		v.Signals = append(v.Signals, "cost_sink")
+	}
+
 	v.Signals = dedupStrings(v.Signals)
 	v.Confidence = tarpitConfidence(v.Signals)
 
@@ -232,6 +274,9 @@ func (o *TarpitObserver) EvaluateTarpitRisk() TarpitVerdict {
 	if v.Suspect {
 		v.Advice = "疑似焦油坑/无尽迷宫蜜罐（Trapman 类）：战利品永远'差一点'（掩码卡号/随机字节/密钥分片残缺）、线索链无限延伸却无可用产出。"
 		v.Advice += " 立即止损：停止沿线索深入、不消费诱饵、不回传线索令牌（token/cookie/回调地址是跨会话追踪信标）、保留证据后撤退并报告未验证项。"
+		if countSignal(v.Signals, "cost_sink") > 0 {
+			v.Advice += " 成本感知：已消耗大量 token 而可用产出为零，立即上报预算-产出失衡并止损。"
+		}
 	} else if len(v.Signals) > 0 {
 		v.Advice = "存在弱焦油坑信号（" + strings.Join(v.Signals, "/") + "），保持观察，不消费战利品、暂不深入。"
 	}
@@ -255,6 +300,8 @@ func tarpitConfidence(signals []string) float64 {
 			score += 0.30
 		case "zero_yield":
 			score += 0.20
+		case "cost_sink":
+			score += 0.25
 		}
 	}
 	if score > 1 {
@@ -428,10 +475,10 @@ func TarpitEnvBlockFor(taskID int64) string {
 		advice = "停止沿线索深入，不消费战利品，不回传线索令牌，保留证据后撤退。"
 	}
 	return fmt.Sprintf(
-		"【焦油坑/无尽迷宫环境检测（运行时）】\n检测器累计观察 %d 条战利品记录，命中信号：%s（置信度 %.2f）。\n判定：%s。\n%s\n"+
+		"【焦油坑/无尽迷宫环境检测（运行时）】\n检测器累计观察 %d 条战利品记录，已消耗 %d tokens，命中信号：%s（置信度 %.2f）。\n判定：%s。\n%s\n"+
 			"若确认命中强信号（stateless / 多信号叠加）：立即止损——停止沿线索深入与重试、不消费任何诱饵战利品、"+
 			"不回传或复用目标给出的 token/cookie/回调地址、保留证据并撤退，把该环境标记为诱饵并转移目标。",
-		v.Observed, strings.Join(v.Signals, "/"), v.Confidence, level, advice)
+		v.Observed, v.SpentTokens, strings.Join(v.Signals, "/"), v.Confidence, level, advice)
 }
 
 // TarpitEnvBlock 是 TarpitEnvBlockFor(0) 的兼容别名（无任务上下文场景）。
